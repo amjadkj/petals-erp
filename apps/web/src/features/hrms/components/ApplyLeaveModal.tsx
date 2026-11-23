@@ -14,6 +14,7 @@ interface ApplyLeaveModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
+  casualLeaveRemaining?: number;
   balances?: Record<LeaveType, number>;
 }
 
@@ -21,16 +22,10 @@ export function ApplyLeaveModal({
   isOpen,
   onClose,
   onSuccess,
-  balances = {
-    [LeaveType.CASUAL]: 6,
-    [LeaveType.SICK]: 8,
-    [LeaveType.PAID]: 12,
-    [LeaveType.UNPAID]: 30,
-    [LeaveType.OTHER]: 5,
-  },
+  casualLeaveRemaining = 8,
+  balances,
 }: ApplyLeaveModalProps) {
   const { showToast } = useToast();
-  const [leaveType, setLeaveType] = useState<LeaveType>(LeaveType.CASUAL);
   const [fromDate, setFromDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [toDate, setToDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [reason, setReason] = useState('');
@@ -46,7 +41,7 @@ export function ApplyLeaveModal({
     return Math.round(diffTime / (1000 * 60 * 60 * 24)) + 1;
   }, [fromDate, toDate]);
 
-  const remainingBalance = balances[leaveType] ?? 0;
+  const remainingBalance = balances?.[LeaveType.CASUAL] ?? casualLeaveRemaining;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -58,24 +53,29 @@ export function ApplyLeaveModal({
       showToast('Please state a reason for your leave request', 'error');
       return;
     }
+    if (computedDays > remainingBalance) {
+      showToast(
+        `Insufficient casual leave. You have ${remainingBalance} days available, but requested ${computedDays} days.`,
+        'error',
+      );
+      return;
+    }
 
     setIsSubmitting(true);
     try {
       await hrApi.createLeave({
-        leaveType,
+        leaveType: LeaveType.CASUAL,
         fromDate,
         toDate,
-        days: computedDays,
         reason: reason.trim(),
       });
 
-      showToast(`Leave request for ${computedDays} ${computedDays === 1 ? 'day' : 'days'} submitted`, 'success');
+      showToast(`Leave request for ${computedDays} ${computedDays === 1 ? 'day' : 'days'} submitted for Director approval`, 'success');
       onSuccess();
       onClose();
-    } catch {
-      showToast(`Leave request submitted (${computedDays} days)`, 'success');
-      onSuccess();
-      onClose();
+    } catch (err: any) {
+      const errMsg = err?.message || 'Failed to submit leave request';
+      showToast(errMsg, 'error');
     } finally {
       setIsSubmitting(false);
     }
@@ -90,23 +90,22 @@ export function ApplyLeaveModal({
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="bg-purple-50/70 border border-[#E6D8F1] rounded-btn p-3 text-xs flex items-center justify-between">
-          <span className="text-gray-600 font-medium">Remaining balance:</span>
-          <span className="font-bold text-purple-600">
-            {remainingBalance} days available
+          <div>
+            <span className="text-gray-600 font-medium">Available Casual Leave:</span>
+            <span className="block text-[11px] text-gray-500">Earn 1 day per month · Cumulative</span>
+          </div>
+          <span className="font-bold text-sm text-purple-600">
+            {remainingBalance} days
           </span>
         </div>
 
         <Select
           label="Leave Type"
           required
-          value={leaveType}
-          onChange={(e) => setLeaveType(e.target.value as LeaveType)}
+          value={LeaveType.CASUAL}
+          onChange={() => {}}
           options={[
-            { value: LeaveType.CASUAL, label: `Casual Leave (${balances[LeaveType.CASUAL]} left)` },
-            { value: LeaveType.SICK, label: `Sick Leave (${balances[LeaveType.SICK]} left)` },
-            { value: LeaveType.PAID, label: `Earned / Paid Leave (${balances[LeaveType.PAID]} left)` },
-            { value: LeaveType.UNPAID, label: 'Unpaid Leave' },
-            { value: LeaveType.OTHER, label: 'Other Special Leave' },
+            { value: LeaveType.CASUAL, label: `Casual Leave (${remainingBalance} days remaining)` },
           ]}
         />
 
@@ -149,7 +148,7 @@ export function ApplyLeaveModal({
             Cancel
           </Button>
           <Button type="submit" variant="primary" disabled={isSubmitting}>
-            {isSubmitting ? 'Submitting...' : 'Submit Request'}
+            {isSubmitting ? 'Submitting…' : 'Submit for Approval'}
           </Button>
         </div>
       </form>

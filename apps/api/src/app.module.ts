@@ -19,6 +19,7 @@ import { LeadModule } from './lead/lead.module';
 import { CommunicationModule } from './communication/communication.module';
 import { HrModule } from './hr/hr.module';
 import { DashboardModule } from './dashboard/dashboard.module';
+import { NotificationModule } from './notification/notification.module';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 
@@ -46,6 +47,7 @@ import { AppService } from './app.service';
     CommunicationModule,
     HrModule,
     DashboardModule,
+    NotificationModule,
     CommonModule,
   ],
   controllers: [AppController],

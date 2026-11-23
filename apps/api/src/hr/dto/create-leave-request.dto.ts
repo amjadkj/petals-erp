@@ -8,9 +8,10 @@ export class CreateLeaveRequestDto {
   @IsOptional()
   employeeId?: string;
 
-  @ApiProperty({ enum: LeaveType, description: 'Type of leave' })
+  @ApiPropertyOptional({ enum: LeaveType, description: 'Type of leave (defaults to CASUAL)' })
   @IsEnum(LeaveType)
-  leaveType!: LeaveType;
+  @IsOptional()
+  leaveType?: LeaveType = LeaveType.CASUAL;
 
   @ApiProperty({ description: 'Start date in YYYY-MM-DD format' })
   @IsDateString()

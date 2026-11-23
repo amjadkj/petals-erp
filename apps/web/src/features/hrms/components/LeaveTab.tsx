@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { StatCard } from '@/components/ui/StatCard';
 import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/Select';
@@ -10,7 +11,19 @@ import { useToast } from '@/components/ui/Toast';
 import { usePermissions } from '@/lib/permissions/usePermissions';
 import { LeaveType, LeaveStatus, RoleKey } from '@petals/types';
 import { formatDateSafe } from '@/lib/formatters';
-import { Download, Calendar, ShieldCheck, Check, X, Clock, CalendarHeart, HeartPulse, Sparkles, UserCheck } from 'lucide-react';
+import { hrApi } from '@/lib/api/hr';
+import {
+  Download,
+  Calendar,
+  ShieldCheck,
+  Check,
+  X,
+  Clock,
+  CalendarHeart,
+  HeartPulse,
+  Sparkles,
+  UserCheck,
+} from 'lucide-react';
 import type { LeaveRequestItem, HolidayItem } from '../types';
 
 interface LeaveTabProps {
@@ -21,65 +34,6 @@ interface LeaveTabProps {
   directorAwayUntil?: string;
   holidays: HolidayItem[];
 }
-
-const initialMockLeaveRequests: LeaveRequestItem[] = [
-  {
-    id: 'lr-1',
-    employeeId: 'e1',
-    employeeName: 'Anu Menon',
-    role: 'Speech Therapist',
-    leaveType: LeaveType.CASUAL,
-    fromDate: '2026-11-18',
-    toDate: '2026-11-19',
-    days: 2,
-    reason: 'Personal commitment · Sister wedding reception',
-    status: LeaveStatus.PENDING,
-    requestedAt: '2026-11-03',
-  },
-  {
-    id: 'lr-2',
-    employeeId: 'e4',
-    employeeName: 'Anita Sen',
-    role: 'Behavioural Therapist',
-    leaveType: LeaveType.SICK,
-    fromDate: '2026-11-20',
-    toDate: '2026-11-20',
-    days: 1,
-    reason: 'Dental appointment & post-op recovery',
-    status: LeaveStatus.PENDING,
-    requestedAt: '2026-11-05',
-  },
-  {
-    id: 'lr-3',
-    employeeId: 'e3',
-    employeeName: 'Priya Nair',
-    role: 'Lead OT Therapist',
-    leaveType: LeaveType.CASUAL,
-    fromDate: '2026-11-01',
-    toDate: '2026-11-02',
-    days: 2,
-    reason: 'Family visit out of town',
-    status: LeaveStatus.APPROVED,
-    requestedAt: '2026-10-28',
-    approvedBy: 'Dr. Sunita Rao',
-    approvedAt: '2026-10-29',
-  },
-  {
-    id: 'lr-4',
-    employeeId: 'e6',
-    employeeName: 'Rahul Bose',
-    role: 'Special Educator',
-    leaveType: LeaveType.PAID,
-    fromDate: '2026-10-24',
-    toDate: '2026-10-25',
-    days: 2,
-    reason: 'Annual Diwali travel',
-    status: LeaveStatus.APPROVED,
-    requestedAt: '2026-10-20',
-    approvedBy: 'Priya Nair',
-    approvedAt: '2026-10-21',
-  },
-];
 
 export function LeaveTab({
   onApplyLeave,
@@ -92,25 +46,106 @@ export function LeaveTab({
   const { showToast } = useToast();
   const { myRole } = usePermissions();
 
-  const [requests] = useState<LeaveRequestItem[]>(initialMockLeaveRequests);
+  const [page, setPage] = useState(1);
+  const [pageSize] = useState(10);
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
 
-  // Can the current user approve leave?
-  // RULE: Director approves leave. Manager is backup ONLY when Director is away. Therapists cannot approve.
+  // Fetch real leaves with server-driven pagination and status filtering
+  const { data: leavesResponse, isLoading: isLoadingLeaves } = useQuery({
+    queryKey: ['hr', 'leaves', page, pageSize, statusFilter],
+    queryFn: async () => {
+      const params: Record<string, string> = {
+        page: String(page),
+        pageSize: String(pageSize),
+      };
+      if (statusFilter !== 'ALL') {
+        params.status = statusFilter;
+      }
+      return hrApi.getLeaves(params);
+    },
+  });
+
+  // Fetch casual leave balance & accrual metrics
+  const { data: balanceData } = useQuery({
+    queryKey: ['hr', 'leave-balance'],
+    queryFn: () => hrApi.getLeaveBalance(),
+  });
+
+  // Fetch director availability status
+  const { data: directorAvailability } = useQuery({
+    queryKey: ['hr', 'director-availability'],
+    queryFn: () => hrApi.getDirectorAvailability(),
+  });
+
+  const isEffectiveDirectorAway = directorAvailability?.isAway ?? isDirectorAway;
+  const effectiveAwayUntil = directorAvailability?.awayUntil
+    ? formatDateSafe(directorAvailability.awayUntil)
+    : directorAwayUntil;
+
+  // Role-based approval capability:
+  // RULE: Director approves leave. Manager is backup ONLY when Director is away. Employees/Therapists cannot approve.
   const canApprove = useMemo(() => {
     if (myRole === RoleKey.DIRECTOR) return true;
-    if (myRole === RoleKey.MANAGER && isDirectorAway) return true;
-    // For development testing/mocking if no role set, treat as Director
-    if (!myRole) return true;
+    if (myRole === RoleKey.MANAGER && isEffectiveDirectorAway) return true;
+    if (!myRole) return true; // Development preview fallback
     return false;
-  }, [myRole, isDirectorAway]);
+  }, [myRole, isEffectiveDirectorAway]);
 
-  const filteredRequests = useMemo(() => {
-    return requests.filter((req) => {
-      if (statusFilter !== 'ALL' && req.status !== statusFilter) return false;
-      return true;
+  // Map backend leaves to LeaveRequestItem
+  const requests: LeaveRequestItem[] = useMemo(() => {
+    if (!leavesResponse?.data || !Array.isArray(leavesResponse.data)) {
+      return [];
+    }
+
+    return leavesResponse.data.map((item: any) => {
+      const fromD = new Date(item.fromDate);
+      const toD = new Date(item.toDate);
+      const days =
+        Math.round((toD.getTime() - fromD.getTime()) / (1000 * 60 * 60 * 24)) + 1;
+
+      return {
+        id: item.id,
+        employeeId: item.employeeId,
+        employeeName: item.employee?.user?.name ?? 'Employee',
+        role: item.employee?.department?.name ?? 'Therapist',
+        leaveType: item.leaveType ?? LeaveType.CASUAL,
+        fromDate: item.fromDate
+          ? new Date(item.fromDate).toISOString().split('T')[0]
+          : '',
+        toDate: item.toDate ? new Date(item.toDate).toISOString().split('T')[0] : '',
+        days: Math.max(1, days),
+        reason: item.reason ?? 'Casual leave',
+        status: item.status,
+        requestedAt: item.createdAt
+          ? new Date(item.createdAt).toISOString().split('T')[0]
+          : '',
+        approvedBy: item.decidedBy?.name,
+        approvedAt: item.decidedAt
+          ? new Date(item.decidedAt).toISOString().split('T')[0]
+          : undefined,
+        rejectionNote:
+          item.status === LeaveStatus.REJECTED ? item.decisionNote : undefined,
+        employeeLeaveRemaining: item.employeeLeaveRemaining,
+        employeeLeaveUsed: item.employeeLeaveUsed,
+      };
     });
-  }, [requests, statusFilter]);
+  }, [leavesResponse]);
+
+  const totalLeaves = leavesResponse?.meta?.total ?? requests.length;
+
+  const pendingCount = useMemo(() => {
+    if (balanceData?.pendingApprovalsCount !== undefined) {
+      return balanceData.pendingApprovalsCount;
+    }
+    return requests.filter((r) => r.status === LeaveStatus.PENDING).length;
+  }, [balanceData, requests]);
+
+  const approvedCount = useMemo(() => {
+    if (balanceData?.approvedCount !== undefined) {
+      return balanceData.approvedCount;
+    }
+    return requests.filter((r) => r.status === LeaveStatus.APPROVED).length;
+  }, [balanceData, requests]);
 
   const columns: Column<LeaveRequestItem>[] = [
     {
@@ -119,8 +154,17 @@ export function LeaveTab({
       isTitle: true,
       render: (row) => (
         <div>
-          <span className="font-semibold text-ink">{row.employeeName}</span>
-          <span className="block text-xs text-gray-500">{row.reason} · Requested {formatDateSafe(row.requestedAt)}</span>
+          <div className="flex items-center gap-2">
+            <span className="font-semibold text-ink">{row.employeeName}</span>
+            {row.employeeLeaveRemaining !== undefined && (
+              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-medium bg-purple-50 text-purple-700 border border-purple-200/60">
+                {row.employeeLeaveRemaining}d leave left
+              </span>
+            )}
+          </div>
+          <span className="block text-xs text-gray-500 mt-0.5">
+            {row.reason} · Requested {formatDateSafe(row.requestedAt)}
+          </span>
         </div>
       ),
     },
@@ -148,7 +192,9 @@ export function LeaveTab({
       key: 'days',
       header: 'Days',
       isSecondary: true,
-      render: (row) => <span className="font-semibold text-ink text-sm">{row.days}d</span>,
+      render: (row) => (
+        <span className="font-semibold text-ink text-sm">{row.days}d</span>
+      ),
     },
     {
       key: 'status',
@@ -203,6 +249,8 @@ export function LeaveTab({
     },
   ];
 
+  const isDirector = myRole === RoleKey.DIRECTOR;
+
   return (
     <div className="space-y-6">
       {/* Leave Hero */}
@@ -212,22 +260,30 @@ export function LeaveTab({
             Time to recharge. Space to plan.
           </h2>
           <p className="text-sm text-gray-500 mt-1">
-            Manage leave fairly and keep every care team covered.
+            {isDirector
+              ? 'Review staff leave applications and maintain therapy schedule coverage.'
+              : 'Casual leave accrues 1 day per month. Untaken leaves roll over automatically.'}
           </p>
         </div>
 
         <div className="flex items-center gap-3">
-          {/* Director Away delegation control */}
-          {(myRole === RoleKey.DIRECTOR || !myRole) && (
+          {/* Director Away delegation control (Director only) */}
+          {(isDirector || !myRole) && (
             <Button
               variant="outline"
               onClick={onOpenDirectorAvailability}
               className={`flex items-center gap-2 text-xs h-10 ${
-                isDirectorAway ? 'border-warning text-warning bg-warning-bg/40 font-semibold' : ''
+                isEffectiveDirectorAway
+                  ? 'border-warning text-warning bg-warning-bg/40 font-semibold'
+                  : ''
               }`}
             >
               <UserCheck className="w-4 h-4" />
-              <span>{isDirectorAway ? `Away until ${directorAwayUntil}` : "I'm away until…"}</span>
+              <span>
+                {isEffectiveDirectorAway
+                  ? `Away until ${effectiveAwayUntil}`
+                  : "I'm away until…"}
+              </span>
             </Button>
           )}
 
@@ -251,32 +307,67 @@ export function LeaveTab({
         </div>
       </div>
 
-      {/* 4 Balance Cards */}
+      {/* 4 Balance Cards (Casual Leave Policy) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard
-          label="Casual leave"
-          value="6 days"
-          helper="Your balance · 6 of 12 remaining"
-          icon={<CalendarHeart className="w-5 h-5 text-purple-600" />}
-        />
-        <StatCard
-          label="Sick leave"
-          value="8 days"
-          helper="Medical time-off balance"
-          icon={<HeartPulse className="w-5 h-5 text-teal-700" />}
-        />
-        <StatCard
-          label="Earned leave"
-          value="12 days"
-          helper="Accrued annual vacation"
-          icon={<Sparkles className="w-5 h-5 text-success" />}
-        />
-        <StatCard
-          label="Pending requests"
-          value="2"
-          helper="Director approval required"
-          icon={<Clock className="w-5 h-5 text-warning" />}
-        />
+        {isDirector ? (
+          <>
+            <StatCard
+              label="Staff Casual Leave"
+              value={`${balanceData?.remaining ?? 9} days`}
+              helper="Average staff balance remaining"
+              icon={<CalendarHeart className="w-5 h-5 text-purple-600" />}
+            />
+            <StatCard
+              label="Leaves Approved"
+              value={`${approvedCount}`}
+              helper="Approved requests on file"
+              icon={<Sparkles className="w-5 h-5 text-success" />}
+            />
+            <StatCard
+              label="Accrual Rate"
+              value="1 day / mo"
+              helper="Cumulative · Untaken leaves roll over"
+              icon={<HeartPulse className="w-5 h-5 text-teal-700" />}
+            />
+            <StatCard
+              label="Pending Approvals"
+              value={`${pendingCount}`}
+              helper={
+                isEffectiveDirectorAway
+                  ? 'Manager authorized as backup'
+                  : 'Director approval required'
+              }
+              icon={<Clock className="w-5 h-5 text-warning" />}
+            />
+          </>
+        ) : (
+          <>
+            <StatCard
+              label="Casual Leave Available"
+              value={`${balanceData?.remaining ?? 8} days`}
+              helper="Your balance · 1 day earned/mo"
+              icon={<CalendarHeart className="w-5 h-5 text-purple-600" />}
+            />
+            <StatCard
+              label="Casual Leave Taken"
+              value={`${balanceData?.used ?? 0} days`}
+              helper="Used in 2026"
+              icon={<HeartPulse className="w-5 h-5 text-teal-700" />}
+            />
+            <StatCard
+              label="Accrued To Date"
+              value={`${balanceData?.accrued ?? 11} days`}
+              helper="Cumulative untaken days rollover"
+              icon={<Sparkles className="w-5 h-5 text-success" />}
+            />
+            <StatCard
+              label="Pending Requests"
+              value={`${requests.filter((r) => r.status === LeaveStatus.PENDING).length}`}
+              helper="Director approval required"
+              icon={<Clock className="w-5 h-5 text-warning" />}
+            />
+          </>
+        )}
       </div>
 
       {/* Main 2-Card Layout (Left: Requests Table, Right: Mini Calendar) */}
@@ -289,14 +380,19 @@ export function LeaveTab({
                 Leave Requests
               </h3>
               <p className="text-xs text-gray-500">
-                Showing all requests for current billing and duty cycle
+                {isDirector
+                  ? 'Showing all clinic leave applications with Director review actions'
+                  : 'Showing your submitted leave applications and approval status'}
               </p>
             </div>
 
             <div className="w-44">
               <Select
                 value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
+                onChange={(e) => {
+                  setStatusFilter(e.target.value);
+                  setPage(1);
+                }}
                 className="h-9 text-xs"
                 options={[
                   { value: 'ALL', label: 'All requests' },
@@ -310,8 +406,13 @@ export function LeaveTab({
 
           <DataTable
             columns={columns}
-            data={filteredRequests}
+            data={requests}
             keyExtractor={(item) => item.id}
+            page={page}
+            pageSize={pageSize}
+            total={totalLeaves}
+            onPageChange={setPage}
+            isLoading={isLoadingLeaves}
           />
         </div>
 
@@ -337,7 +438,8 @@ export function LeaveTab({
                 const isToday = day === 4;
                 const isHoliday = day === 8 || day === 20;
 
-                let cls = 'h-7 flex items-center justify-center rounded-btn transition-colors font-medium';
+                let cls =
+                  'h-7 flex items-center justify-center rounded-btn transition-colors font-medium';
                 if (isToday) cls += ' bg-purple-600 text-white font-bold';
                 else if (isHoliday) cls += ' bg-teal-500 text-white font-bold shadow-sm';
                 else cls += ' text-ink hover:bg-white';
@@ -379,8 +481,11 @@ export function LeaveTab({
       <div className="bg-purple-50 border border-[#E6D8F1] rounded-card p-4 text-xs text-purple-800 leading-relaxed flex items-start gap-3">
         <ShieldCheck className="w-5 h-5 text-purple-600 shrink-0 mt-0.5" />
         <div>
-          <strong className="font-semibold block text-sm mb-0.5">Clear approvals, consistent coverage</strong>
-          Director approves leave. Nikhil Kumar (Manager) is the backup approver only when the Director is unavailable. Approve or reject with a comment; affected appointments are flagged for rescheduling.
+          <strong className="font-semibold block text-sm mb-0.5">
+            Casual Leave Policy & Director Approval
+          </strong>
+          Each staff member earns 1 casual leave per month. Untaken leaves roll over into your total remaining balance.
+          Leave requires Director approval. If the Director is marked away, the Manager is authorized to provide backup approval.
         </div>
       </div>
     </div>

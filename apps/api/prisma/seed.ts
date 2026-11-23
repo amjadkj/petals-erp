@@ -1,4 +1,4 @@
-import { PrismaClient, RoleKey, AppModule, PermissionAction } from '@prisma/client';
+import { PrismaClient, RoleKey, AppModule, PermissionAction, LeaveType } from '@prisma/client';
 import * as argon2 from 'argon2';
 
 const prisma = new PrismaClient();
@@ -44,8 +44,15 @@ const ROLE_PERMISSIONS_CONFIG: Record<RoleKey, RoleSeedConfig> = {
       [AppModule.PROFILE_PAYMENT_PLAN]: { enabled: true, actions: [PermissionAction.CREATE, PermissionAction.UPDATE, PermissionAction.VIEW, PermissionAction.VIEW_ALL] },
       [AppModule.COMMUNICATION]: { enabled: true, actions: ALL_ACTIONS },
       [AppModule.FINANCIAL]: { enabled: true, actions: [PermissionAction.CREATE, PermissionAction.UPDATE, PermissionAction.VIEW, PermissionAction.VIEW_ALL] },
+      [AppModule.FINANCIAL_PAYMENTS]: { enabled: true, actions: [PermissionAction.CREATE, PermissionAction.UPDATE, PermissionAction.VIEW, PermissionAction.VIEW_ALL] },
+      [AppModule.FINANCIAL_REVENUE]: { enabled: true, actions: [PermissionAction.VIEW, PermissionAction.VIEW_ALL] },
+      [AppModule.FINANCIAL_EXPENSES]: { enabled: true, actions: [PermissionAction.CREATE, PermissionAction.UPDATE, PermissionAction.VIEW, PermissionAction.VIEW_ALL] },
+      [AppModule.FINANCIAL_TRACKING]: { enabled: true, actions: [PermissionAction.VIEW, PermissionAction.VIEW_ALL] },
       [AppModule.SCHEDULE_PLANNING]: { enabled: true, actions: ALL_ACTIONS },
       [AppModule.HRMS]: { enabled: true, actions: [PermissionAction.CREATE, PermissionAction.UPDATE, PermissionAction.VIEW, PermissionAction.VIEW_ALL] },
+      [AppModule.HRMS_ATTENDANCE]: { enabled: true, actions: [PermissionAction.CREATE, PermissionAction.UPDATE, PermissionAction.VIEW, PermissionAction.VIEW_ALL] },
+      [AppModule.HRMS_LEAVE]: { enabled: true, actions: [PermissionAction.CREATE, PermissionAction.UPDATE, PermissionAction.VIEW, PermissionAction.VIEW_ALL] },
+      [AppModule.HRMS_HOLIDAYS]: { enabled: true, actions: [PermissionAction.CREATE, PermissionAction.UPDATE, PermissionAction.VIEW, PermissionAction.VIEW_ALL, PermissionAction.DELETE] },
       [AppModule.EMPLOYEES]: { enabled: true, actions: [PermissionAction.CREATE, PermissionAction.UPDATE, PermissionAction.VIEW, PermissionAction.VIEW_ALL] },
       [AppModule.LEADS]: { enabled: true, actions: ALL_ACTIONS },
       [AppModule.REPORTS]: { enabled: true, actions: [PermissionAction.CREATE, PermissionAction.UPDATE, PermissionAction.VIEW, PermissionAction.VIEW_ALL] },
@@ -72,6 +79,9 @@ const ROLE_PERMISSIONS_CONFIG: Record<RoleKey, RoleSeedConfig> = {
       [AppModule.PROFILE_SESSIONS]: { enabled: true, actions: [PermissionAction.CREATE, PermissionAction.UPDATE, PermissionAction.VIEW] },
       [AppModule.PROFILE_DOCUMENTS]: { enabled: true, actions: [PermissionAction.CREATE, PermissionAction.UPDATE, PermissionAction.VIEW] },
       [AppModule.HRMS]: { enabled: true, actions: [PermissionAction.VIEW] },
+      [AppModule.HRMS_ATTENDANCE]: { enabled: true, actions: [PermissionAction.CREATE, PermissionAction.VIEW] },
+      [AppModule.HRMS_LEAVE]: { enabled: true, actions: [PermissionAction.CREATE, PermissionAction.VIEW] },
+      [AppModule.HRMS_HOLIDAYS]: { enabled: true, actions: [PermissionAction.VIEW] },
       [AppModule.REPORTS]: { enabled: true, actions: [PermissionAction.VIEW] },
     },
   },
@@ -230,6 +240,34 @@ async function main() {
     },
   });
   console.log('Director user seeded with default password (ChangeMe123!).');
+
+  // 4. Employee Leave Balances (1 casual leave accrued per month)
+  const allEmployees = await prisma.employee.findMany();
+  const currentYear = new Date().getFullYear();
+  for (const emp of allEmployees) {
+    await prisma.leaveBalance.upsert({
+      where: {
+        employeeId_leaveType_year: {
+          employeeId: emp.id,
+          leaveType: LeaveType.CASUAL,
+          year: currentYear,
+        },
+      },
+      update: {
+        allowed: 12,
+      },
+      create: {
+        employeeId: emp.id,
+        leaveType: LeaveType.CASUAL,
+        year: currentYear,
+        allowed: 12,
+        used: Math.floor(Math.random() * 3) + 1,
+      },
+    });
+  }
+  if (allEmployees.length > 0) {
+    console.log(`Seeded casual leave balances for ${allEmployees.length} employees.`);
+  }
 
   console.log('Database seed completed successfully.');
 }

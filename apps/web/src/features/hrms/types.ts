@@ -28,6 +28,8 @@ export interface LeaveRequestItem {
   approvedBy?: string;
   approvedAt?: string;
   rejectionNote?: string;
+  employeeLeaveRemaining?: number;
+  employeeLeaveUsed?: number;
 }
 
 export interface HolidayItem {

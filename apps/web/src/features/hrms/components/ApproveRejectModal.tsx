@@ -47,20 +47,15 @@ export function ApproveRejectModal({
       } else {
         await hrApi.approveLeave(request.id, note.trim() || undefined);
         showToast(
-          `Leave approved for ${request.employeeName}. 3 client appointments flagged for rescheduling in Schedule Planning.`,
+          `Leave approved for ${request.employeeName}. Conflicting client appointments flagged for rescheduling.`,
           'success',
         );
       }
       onSuccess(request.id, action);
       onClose();
-    } catch {
-      if (isReject) {
-        showToast(`Leave request rejected`, 'info');
-      } else {
-        showToast(`Leave approved. Client appointments flagged for rescheduling.`, 'success');
-      }
-      onSuccess(request.id, action);
-      onClose();
+    } catch (err: any) {
+      const errMsg = err?.message || (isReject ? 'Failed to reject leave' : 'Failed to approve leave');
+      showToast(errMsg, 'error');
     } finally {
       setIsSubmitting(false);
     }
@@ -77,7 +72,10 @@ export function ApproveRejectModal({
         <div className="bg-purple-50/60 border border-[#E6D8F1]/60 rounded-btn p-3 text-xs space-y-1">
           <div className="flex items-center justify-between font-semibold text-ink">
             <span>{request.employeeName}</span>
-            <span className="capitalize text-purple-600">{request.leaveType.toLowerCase()} Leave</span>
+            <span className="capitalize text-purple-600">
+              {request.leaveType.toLowerCase()} Leave
+              {request.employeeLeaveRemaining !== undefined && ` (${request.employeeLeaveRemaining}d balance)`}
+            </span>
           </div>
           <div className="text-gray-600">
             {formatDateSafe(request.fromDate)} – {formatDateSafe(request.toDate)} ({request.days} {request.days === 1 ? 'day' : 'days'})
@@ -85,6 +83,11 @@ export function ApproveRejectModal({
           <div className="text-gray-500 italic pt-1">
             "{request.reason}"
           </div>
+          {!isReject && request.employeeLeaveRemaining !== undefined && (
+            <div className="text-[11px] text-teal-700 font-medium pt-1.5 border-t border-[#E6D8F1]/50 mt-1">
+              Approving will deduct {request.days} {request.days === 1 ? 'day' : 'days'} → {Math.max(0, request.employeeLeaveRemaining - request.days)}d casual leave will remain.
+            </div>
+          )}
         </div>
 
         <Input

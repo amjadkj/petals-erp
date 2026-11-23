@@ -7,8 +7,10 @@ import {
 import {
   RoleKey,
   PlanStatus,
+  NotificationType,
 } from '@petals/types';
 import { PrismaService } from '../common/prisma';
+import { NotificationService } from '../notification/notification.service';
 import {
   buildOrderBy,
   buildOffsetPagination,
@@ -39,6 +41,7 @@ export class ClinicalService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly versionService: VersionService,
+    private readonly notificationService?: NotificationService,
   ) {}
 
   // ─────────────────────────────────────────────────────────────
@@ -378,7 +381,7 @@ export class ClinicalService {
       throw new NotFoundException(`Therapist employee "${dto.therapistId}" not found`);
     }
 
-    return this.prisma.unscopedClient.treatmentPlan.create({
+    const plan = await this.prisma.unscopedClient.treatmentPlan.create({
       data: {
         clientId,
         departmentId: dto.departmentId,
@@ -392,6 +395,7 @@ export class ClinicalService {
       },
       include: {
         department: { select: { id: true, name: true, code: true } },
+        client: { select: { id: true, name: true, clientCode: true } },
         therapist: {
           select: {
             id: true,
@@ -401,6 +405,18 @@ export class ClinicalService {
         },
       },
     });
+
+    if (this.notificationService && plan.therapist?.user?.id) {
+      this.notificationService.createNotification(
+        plan.therapist.user.id,
+        NotificationType.CLIENT_ASSIGNED,
+        'New Client Assigned',
+        `You have been assigned as primary therapist for ${plan.client?.name || 'Client'} (${plan.client?.clientCode || ''}) in ${plan.department.name}.`,
+        { clientId, planId: plan.id },
+      ).catch(() => {});
+    }
+
+    return plan;
   }
 
   async updateTreatmentPlan(

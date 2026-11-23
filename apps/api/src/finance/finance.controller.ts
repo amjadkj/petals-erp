@@ -38,7 +38,7 @@ export class FinanceController {
   // ─────────────────────────────────────────────────────────────
 
   @Post('invoices')
-  @RequirePermission(AppModule.FINANCIAL, PermissionAction.CREATE)
+  @RequirePermission(AppModule.FINANCIAL_PAYMENTS, PermissionAction.CREATE)
   @ApiOperation({ summary: 'Create a new invoice' })
   async createInvoice(
     @Body() dto: CreateInvoiceDto,
@@ -50,7 +50,7 @@ export class FinanceController {
   }
 
   @Get('invoices')
-  @RequirePermission(AppModule.FINANCIAL, PermissionAction.VIEW)
+  @RequirePermission(AppModule.FINANCIAL_PAYMENTS, PermissionAction.VIEW)
   @ApiOperation({ summary: 'List invoices with offset pagination and whitelisted sorting' })
   async findInvoices(
     @Query() query: InvoiceQueryDto,
@@ -62,7 +62,7 @@ export class FinanceController {
   }
 
   @Get('invoices/:id')
-  @RequirePermission(AppModule.FINANCIAL, PermissionAction.VIEW)
+  @RequirePermission(AppModule.FINANCIAL_PAYMENTS, PermissionAction.VIEW)
   @ApiOperation({ summary: 'Get invoice details with payment history and balance' })
   async findInvoiceById(
     @Param('id', ParseUUIDPipe) id: string,
@@ -78,7 +78,7 @@ export class FinanceController {
   // ─────────────────────────────────────────────────────────────
 
   @Post('invoices/:id/payments')
-  @RequirePermission(AppModule.FINANCIAL, PermissionAction.CREATE)
+  @RequirePermission(AppModule.FINANCIAL_PAYMENTS, PermissionAction.CREATE)
   @ApiOperation({ summary: 'Record payment against invoice with transactional status update' })
   async recordPayment(
     @Param('id', ParseUUIDPipe) id: string,
@@ -91,7 +91,7 @@ export class FinanceController {
   }
 
   @Get('payments')
-  @RequirePermission(AppModule.FINANCIAL, PermissionAction.VIEW)
+  @RequirePermission(AppModule.FINANCIAL_PAYMENTS, PermissionAction.VIEW)
   @ApiOperation({ summary: 'List payments with offset pagination and summary total' })
   async findPayments(
     @Query() query: PaymentQueryDto,
@@ -103,7 +103,7 @@ export class FinanceController {
   }
 
   @Get(['payments/due', 'payments-due'])
-  @RequirePermission(AppModule.FINANCIAL, PermissionAction.VIEW)
+  @RequirePermission(AppModule.FINANCIAL_PAYMENTS, PermissionAction.VIEW)
   @ApiOperation({ summary: 'List pending/due payments with guardian contact for follow-up' })
   async findPaymentsDue(
     @Query('branchId') branchId: string | undefined,
@@ -115,7 +115,7 @@ export class FinanceController {
   }
 
   @Get(['payments/monthly-tracking', 'monthly-tracking'])
-  @RequirePermission(AppModule.FINANCIAL, PermissionAction.VIEW)
+  @RequirePermission(AppModule.FINANCIAL_TRACKING, PermissionAction.VIEW)
   @ApiOperation({ summary: 'Monthly payment tracking (billed, collected, pending balance)' })
   async findMonthlyTracking(
     @Query('month') month: string,
@@ -132,7 +132,7 @@ export class FinanceController {
   // ─────────────────────────────────────────────────────────────
 
   @Post('expenses')
-  @RequirePermission(AppModule.FINANCIAL, PermissionAction.CREATE)
+  @RequirePermission(AppModule.FINANCIAL_EXPENSES, PermissionAction.CREATE)
   @ApiOperation({ summary: 'Record expense' })
   async createExpense(
     @Body() dto: CreateExpenseDto,
@@ -144,7 +144,7 @@ export class FinanceController {
   }
 
   @Get('expenses')
-  @RequirePermission(AppModule.FINANCIAL, PermissionAction.VIEW)
+  @RequirePermission(AppModule.FINANCIAL_EXPENSES, PermissionAction.VIEW)
   @ApiOperation({ summary: 'List expenses with offset pagination' })
   async findExpenses(
     @Query() query: ExpenseQueryDto,
@@ -172,7 +172,7 @@ export class FinanceController {
   }
 
   @Get('revenue')
-  @RequirePermission(AppModule.FINANCIAL, PermissionAction.VIEW)
+  @RequirePermission(AppModule.FINANCIAL_REVENUE, PermissionAction.VIEW)
   @ApiOperation({ summary: 'Revenue grouped by day, week, or month' })
   async getRevenue(
     @Query('interval') interval: 'day' | 'week' | 'month' = 'day',
@@ -182,14 +182,14 @@ export class FinanceController {
   }
 
   @Get(['revenue/by-category', 'revenue-by-category'])
-  @RequirePermission(AppModule.FINANCIAL, PermissionAction.VIEW)
+  @RequirePermission(AppModule.FINANCIAL_REVENUE, PermissionAction.VIEW)
   @ApiOperation({ summary: 'Revenue grouped by category' })
   async getRevenueByCategory(@Query('branchId') branchId?: string) {
     return this.financeService.getRevenueByCategory(branchId);
   }
 
   @Get(['revenue/by-department', 'revenue-by-department'])
-  @RequirePermission(AppModule.FINANCIAL, PermissionAction.VIEW)
+  @RequirePermission(AppModule.FINANCIAL_REVENUE, PermissionAction.VIEW)
   @ApiOperation({ summary: 'Revenue grouped by department' })
   async getRevenueByDepartment(@Query('branchId') branchId?: string) {
     return this.financeService.getRevenueByDepartment(branchId);

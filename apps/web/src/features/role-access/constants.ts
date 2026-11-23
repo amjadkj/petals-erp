@@ -69,6 +69,40 @@ export const MATRIX_ROWS: MatrixRowDefinition[] = [
     label: 'Financial & Invoicing',
   },
   {
+    module: AppModule.FINANCIAL_PAYMENTS,
+    label: 'Payments & Invoices',
+    isSubModule: true,
+    parentModule: AppModule.FINANCIAL,
+  },
+  {
+    module: AppModule.FINANCIAL_REVENUE,
+    label: 'Revenue Overview',
+    isSubModule: true,
+    parentModule: AppModule.FINANCIAL,
+    notApplicableActions: [
+      PermissionAction.CREATE,
+      PermissionAction.UPDATE,
+      PermissionAction.DELETE,
+    ],
+  },
+  {
+    module: AppModule.FINANCIAL_EXPENSES,
+    label: 'Operating Expenses',
+    isSubModule: true,
+    parentModule: AppModule.FINANCIAL,
+  },
+  {
+    module: AppModule.FINANCIAL_TRACKING,
+    label: 'Monthly Tracking',
+    isSubModule: true,
+    parentModule: AppModule.FINANCIAL,
+    notApplicableActions: [
+      PermissionAction.CREATE,
+      PermissionAction.UPDATE,
+      PermissionAction.DELETE,
+    ],
+  },
+  {
     module: AppModule.FINANCIAL_PNL,
     label: 'Financial P&L Report',
     isSubModule: true,
@@ -92,6 +126,24 @@ export const MATRIX_ROWS: MatrixRowDefinition[] = [
   {
     module: AppModule.HRMS,
     label: 'HRMS (Attendance & Leaves)',
+  },
+  {
+    module: AppModule.HRMS_ATTENDANCE,
+    label: 'Staff Attendance & Check-In',
+    isSubModule: true,
+    parentModule: AppModule.HRMS,
+  },
+  {
+    module: AppModule.HRMS_LEAVE,
+    label: 'Leave Management',
+    isSubModule: true,
+    parentModule: AppModule.HRMS,
+  },
+  {
+    module: AppModule.HRMS_HOLIDAYS,
+    label: 'Holiday Calendar',
+    isSubModule: true,
+    parentModule: AppModule.HRMS,
   },
   {
     module: AppModule.EMPLOYEES,

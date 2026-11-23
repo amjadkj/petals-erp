@@ -49,7 +49,15 @@ export class AccessService {
     }
 
     const permsMap = await this.getOrLoadUserPermissionsMap(userId, roleId, roleKey);
-    const modPerm = permsMap[module];
+    let modPerm = permsMap[module];
+
+    // Sub-module fallback to parent module if not explicitly configured in DB
+    if (!modPerm) {
+      const parentModule = this.getParentModule(module);
+      if (parentModule && permsMap[parentModule]) {
+        modPerm = permsMap[parentModule];
+      }
+    }
 
     // 2. Check if module is enabled.
     // Exception: if the user has an explicit UserOverride allowing this action,
@@ -552,6 +560,25 @@ export class AccessService {
     });
 
     return { message: 'User override deleted' };
+  }
+
+  /**
+   * Map sub-modules to their parent modules for fallback permission evaluation.
+   */
+  private getParentModule(module: AppModule): AppModule | null {
+    switch (module) {
+      case AppModule.FINANCIAL_PAYMENTS:
+      case AppModule.FINANCIAL_REVENUE:
+      case AppModule.FINANCIAL_EXPENSES:
+      case AppModule.FINANCIAL_TRACKING:
+        return AppModule.FINANCIAL;
+      case AppModule.HRMS_ATTENDANCE:
+      case AppModule.HRMS_LEAVE:
+      case AppModule.HRMS_HOLIDAYS:
+        return AppModule.HRMS;
+      default:
+        return null;
+    }
   }
 
   /**

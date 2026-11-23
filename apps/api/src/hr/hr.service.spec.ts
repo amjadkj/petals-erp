@@ -8,10 +8,12 @@ import {
   LeaveStatus,
   LeaveType,
   AppointmentStatus,
+  NotificationType,
 } from '@petals/types';
 import { HrService } from './hr.service';
 import { PrismaService } from '../common/prisma';
 import { CacheService } from '../common/redis';
+import { NotificationService } from '../notification/notification.service';
 import { IRequestContext } from '../common/context/request-context';
 
 describe('HrService (Unit)', () => {
@@ -72,8 +74,14 @@ describe('HrService (Unit)', () => {
           findUnique: jest.fn(),
           update: jest.fn(),
         },
+        leaveBalance: {
+          findUnique: jest.fn(),
+          upsert: jest.fn(),
+          findMany: jest.fn(),
+        },
         employee: {
           findUnique: jest.fn(),
+          count: jest.fn(),
         },
         user: {
           findMany: jest.fn(),
@@ -108,11 +116,20 @@ describe('HrService (Unit)', () => {
       set: jest.fn(),
     };
 
+    const mockNotificationService = {
+      createNotification: jest.fn().mockResolvedValue({}),
+      getUserNotifications: jest.fn().mockResolvedValue([]),
+      getUnreadCount: jest.fn().mockResolvedValue(0),
+      markAsRead: jest.fn().mockResolvedValue({}),
+      markAllAsRead: jest.fn().mockResolvedValue({ count: 0 }),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         HrService,
         { provide: PrismaService, useValue: prisma },
         { provide: CacheService, useValue: cacheService },
+        { provide: NotificationService, useValue: mockNotificationService },
       ],
     }).compile();
 
@@ -209,6 +226,69 @@ describe('HrService (Unit)', () => {
   });
 
   describe('2. Leave Application & Approval Rules', () => {
+    it('getLeaveBalance returns accrued and remaining casual leave', async () => {
+      prisma.unscopedClient.employee.findUnique.mockResolvedValue({ id: 'emp-1' });
+      prisma.unscopedClient.leaveBalance.findUnique.mockResolvedValue({
+        employeeId: 'emp-1',
+        leaveType: LeaveType.CASUAL,
+        year: 2026,
+        allowed: 12,
+        used: 2,
+      });
+
+      const res = await service.getLeaveBalance(mockTherapistContext, 'emp-1');
+      expect(res.leaveType).toBe(LeaveType.CASUAL);
+      expect(res.allowed).toBe(12);
+      expect(res.used).toBe(2);
+      expect(res.remaining).toBe(res.accrued - 2);
+    });
+
+    it('getLeaveBalance for Director computes dynamic staff casual leave remaining and approved count', async () => {
+      prisma.unscopedClient.employee.findUnique.mockResolvedValue(null);
+      prisma.unscopedClient.leaveRequest.count
+        .mockResolvedValueOnce(3) // pendingCount
+        .mockResolvedValueOnce(5); // approvedCount
+      prisma.unscopedClient.employee.count.mockResolvedValue(4); // 4 staff
+      prisma.unscopedClient.leaveBalance.findMany.mockResolvedValue([
+        { used: 2 },
+        { used: 1 },
+        { used: 3 },
+        { used: 2 },
+      ]); // totalUsed = 8
+
+      const res = await service.getLeaveBalance(mockDirectorContext);
+      expect(res.leaveType).toBe(LeaveType.CASUAL);
+      expect(res.allowed).toBe(12);
+      expect(res.totalStaff).toBe(4);
+      expect(res.pendingApprovalsCount).toBe(3);
+      expect(res.approvedCount).toBe(5);
+      expect(res.used).toBe(8);
+      expect(res.remaining).toBe(res.accrued - 2);
+    });
+
+    it('applyLeave rejects if requested days exceed remaining casual leave', async () => {
+      prisma.unscopedClient.employee.findUnique.mockResolvedValue({ id: 'emp-1' });
+      prisma.unscopedClient.leaveBalance.findUnique.mockResolvedValue({
+        employeeId: 'emp-1',
+        leaveType: LeaveType.CASUAL,
+        year: 2026,
+        allowed: 12,
+        used: 10,
+      });
+
+      // User has only 1 day remaining, but asks for 5 days
+      await expect(
+        service.applyLeave(
+          {
+            leaveType: LeaveType.CASUAL,
+            fromDate: '2026-11-20',
+            toDate: '2026-11-24',
+          },
+          mockTherapistContext,
+        ),
+      ).rejects.toThrow(BadRequestException);
+    });
+
     it('applyLeave rejects if fromDate is after toDate', async () => {
       prisma.unscopedClient.employee.findUnique.mockResolvedValue({ id: 'emp-1' });
 
@@ -222,6 +302,72 @@ describe('HrService (Unit)', () => {
           mockTherapistContext,
         ),
       ).rejects.toThrow(BadRequestException);
+    });
+
+    it('applyLeave successfully creates leave and dispatches notifications to Director, Manager, and Applicant', async () => {
+      prisma.unscopedClient.employee.findUnique
+        .mockResolvedValueOnce({ id: 'emp-1' }) // resolveTargetEmployeeId
+        .mockResolvedValueOnce({
+          id: 'emp-1',
+          user: { id: 'user-emp-1', name: 'Dr. John', branches: [{ branchId: 'branch-1' }] },
+        }); // empBranches
+
+      prisma.unscopedClient.leaveBalance.findUnique.mockResolvedValue({
+        employeeId: 'emp-1',
+        leaveType: LeaveType.CASUAL,
+        year: 2026,
+        allowed: 12,
+        used: 2,
+      });
+
+      const mockCreatedLeave = {
+        id: 'leave-new-1',
+        employeeId: 'emp-1',
+        leaveType: LeaveType.CASUAL,
+        fromDate: new Date('2026-11-25T00:00:00.000Z'),
+        toDate: new Date('2026-11-25T00:00:00.000Z'),
+        reason: 'Family event',
+        status: LeaveStatus.PENDING,
+        employee: {
+          id: 'emp-1',
+          employeeCode: 'EMP-01',
+          user: { id: 'user-emp-1', name: 'Dr. John' },
+        },
+      };
+
+      prisma.unscopedClient.leaveRequest.create.mockResolvedValue(mockCreatedLeave);
+      prisma.unscopedClient.user.findMany
+        .mockResolvedValueOnce([{ id: 'dir-1' }]) // directors
+        .mockResolvedValueOnce([{ id: 'mgr-1' }]); // managers
+
+      const res = await service.applyLeave(
+        {
+          leaveType: LeaveType.CASUAL,
+          fromDate: '2026-11-25',
+          toDate: '2026-11-25',
+          reason: 'Family event',
+        },
+        mockTherapistContext,
+      );
+
+      expect(res.id).toBe('leave-new-1');
+      expect(prisma.unscopedClient.leaveRequest.create).toHaveBeenCalled();
+
+      const notifService = (service as any).notificationService;
+      expect(notifService.createNotification).toHaveBeenCalledWith(
+        'dir-1',
+        NotificationType.LEAVE_REQUESTED,
+        'Leave Approval Required',
+        expect.stringContaining('Dr. John'),
+        expect.any(Object),
+      );
+      expect(notifService.createNotification).toHaveBeenCalledWith(
+        'user-emp-1',
+        NotificationType.LEAVE_REQUESTED,
+        'Leave Request Submitted',
+        expect.any(String),
+        expect.any(Object),
+      );
     });
 
     it('approveLeave by Director approves directly, flags conflicting appointments and invalidates cache', async () => {
@@ -272,6 +418,13 @@ describe('HrService (Unit)', () => {
       // Check cache invalidation was called for affected dates
       expect(cacheService.del).toHaveBeenCalledWith('schedule:branch-1:2026-11-15');
       expect(cacheService.del).toHaveBeenCalledWith('schedule:branch-1:2026-11-16');
+
+      // Check leave balance deduction
+      expect(prisma.unscopedClient.leaveBalance.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          update: { used: { increment: 2 } },
+        }),
+      );
     });
 
     it('approveLeave by Manager is FORBIDDEN when Director is available', async () => {

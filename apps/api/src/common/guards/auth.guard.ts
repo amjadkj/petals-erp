@@ -136,7 +136,12 @@ export class AuthGuard implements CanActivate {
 
   private extractTokenFromHeader(request: Request): string | undefined {
     const [type, token] = request.headers.authorization?.split(' ') ?? [];
-    return type === 'Bearer' ? token : undefined;
+    if (type === 'Bearer' && token) return token;
+    // Allow query parameter for SSE stream connections where browser EventSource cannot set headers
+    if (request.query?.token && typeof request.query.token === 'string') {
+      return request.query.token;
+    }
+    return undefined;
   }
 
   private async loadUserData(userId: string): Promise<CachedUserData | null> {

@@ -9,8 +9,8 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { RoleKey } from '@petals/types';
-import { CurrentUser, Roles } from '../common/decorators';
+import { AppModule, PermissionAction, RoleKey } from '@petals/types';
+import { CurrentUser, RequirePermission, Roles } from '../common/decorators';
 import { IRequestContext } from '../common/context/request-context';
 import { NoStoreInterceptor } from '../client/no-store.interceptor';
 import { HrService } from './hr.service';
@@ -43,6 +43,7 @@ export class HrController {
 
   @Post('attendance/check-in')
   @Roles(RoleKey.DIRECTOR, RoleKey.MANAGER, RoleKey.THERAPIST)
+  @RequirePermission(AppModule.HRMS_ATTENDANCE, PermissionAction.CREATE)
   @ApiOperation({ summary: 'Record staff check-in' })
   async checkIn(@Body() dto: CheckInDto, @CurrentUser() user: IRequestContext) {
     return this.hrService.checkIn(dto, user);
@@ -50,6 +51,7 @@ export class HrController {
 
   @Post('attendance/check-out')
   @Roles(RoleKey.DIRECTOR, RoleKey.MANAGER, RoleKey.THERAPIST)
+  @RequirePermission(AppModule.HRMS_ATTENDANCE, PermissionAction.CREATE)
   @ApiOperation({ summary: 'Record staff check-out' })
   async checkOut(@Body() dto: CheckOutDto, @CurrentUser() user: IRequestContext) {
     return this.hrService.checkOut(dto, user);
@@ -57,6 +59,7 @@ export class HrController {
 
   @Get('attendance/daily')
   @Roles(RoleKey.DIRECTOR, RoleKey.MANAGER, RoleKey.THERAPIST)
+  @RequirePermission(AppModule.HRMS_ATTENDANCE, PermissionAction.VIEW)
   @ApiOperation({ summary: 'Get daily attendance view per branch' })
   async getDailyAttendance(
     @Query() query: DailyAttendanceQueryDto,
@@ -67,6 +70,7 @@ export class HrController {
 
   @Get('attendance/monthly')
   @Roles(RoleKey.DIRECTOR, RoleKey.MANAGER, RoleKey.THERAPIST)
+  @RequirePermission(AppModule.HRMS_ATTENDANCE, PermissionAction.VIEW)
   @ApiOperation({ summary: 'Get monthly attendance grid from a single aggregate query' })
   async getMonthlyAttendance(
     @Query() query: MonthlyAttendanceQueryDto,
@@ -81,6 +85,7 @@ export class HrController {
 
   @Post('holidays')
   @Roles(RoleKey.DIRECTOR, RoleKey.MANAGER)
+  @RequirePermission(AppModule.HRMS_HOLIDAYS, PermissionAction.CREATE)
   @ApiOperation({ summary: 'Create holiday (Director or branch Manager)' })
   async createHoliday(
     @Body() dto: CreateHolidayDto,
@@ -91,6 +96,7 @@ export class HrController {
 
   @Get('holidays')
   @Roles(RoleKey.DIRECTOR, RoleKey.MANAGER, RoleKey.THERAPIST)
+  @RequirePermission(AppModule.HRMS_HOLIDAYS, PermissionAction.VIEW)
   @ApiOperation({ summary: 'Get holidays calendar' })
   async getHolidays(
     @Query() query: HolidayQueryDto,
@@ -101,6 +107,7 @@ export class HrController {
 
   @Delete('holidays/:id')
   @Roles(RoleKey.DIRECTOR, RoleKey.MANAGER)
+  @RequirePermission(AppModule.HRMS_HOLIDAYS, PermissionAction.DELETE)
   @ApiOperation({ summary: 'Delete holiday' })
   async deleteHoliday(
     @Param('id') id: string,
@@ -113,8 +120,27 @@ export class HrController {
   // 3. LEAVE REQUESTS & BACKUP APPROVAL
   // ─────────────────────────────────────────────────────────────
 
+  @Get('leaves/balance')
+  @Roles(RoleKey.DIRECTOR, RoleKey.MANAGER, RoleKey.THERAPIST)
+  @RequirePermission(AppModule.HRMS_LEAVE, PermissionAction.VIEW)
+  @ApiOperation({ summary: 'Get casual leave balance and accrual info' })
+  async getLeaveBalance(
+    @Query('employeeId') employeeId: string | undefined,
+    @CurrentUser() user: IRequestContext,
+  ) {
+    return this.hrService.getLeaveBalance(user, employeeId);
+  }
+
+  @Get('director/availability')
+  @Roles(RoleKey.DIRECTOR, RoleKey.MANAGER, RoleKey.THERAPIST)
+  @ApiOperation({ summary: 'Get Director availability and away status' })
+  async getDirectorAvailability() {
+    return this.hrService.getDirectorAvailability();
+  }
+
   @Post('leaves')
   @Roles(RoleKey.DIRECTOR, RoleKey.MANAGER, RoleKey.THERAPIST)
+  @RequirePermission(AppModule.HRMS_LEAVE, PermissionAction.CREATE)
   @ApiOperation({ summary: 'Apply for leave' })
   async applyLeave(
     @Body() dto: CreateLeaveRequestDto,
@@ -125,6 +151,7 @@ export class HrController {
 
   @Get('leaves')
   @Roles(RoleKey.DIRECTOR, RoleKey.MANAGER, RoleKey.THERAPIST)
+  @RequirePermission(AppModule.HRMS_LEAVE, PermissionAction.VIEW)
   @ApiOperation({ summary: 'List leave requests (offset pagination)' })
   async getLeaves(
     @Query() query: LeaveQueryDto,
@@ -135,6 +162,7 @@ export class HrController {
 
   @Post('leaves/:id/approve')
   @Roles(RoleKey.DIRECTOR, RoleKey.MANAGER)
+  @RequirePermission(AppModule.HRMS_LEAVE, PermissionAction.UPDATE)
   @ApiOperation({
     summary:
       'Approve leave (Director, or backup Manager when Director is away). Flags conflicting appointments and invalidates daily schedule cache.',
@@ -149,6 +177,7 @@ export class HrController {
 
   @Post('leaves/:id/reject')
   @Roles(RoleKey.DIRECTOR, RoleKey.MANAGER)
+  @RequirePermission(AppModule.HRMS_LEAVE, PermissionAction.UPDATE)
   @ApiOperation({ summary: 'Reject leave (Director, or backup Manager when Director is away)' })
   async rejectLeave(
     @Param('id') id: string,

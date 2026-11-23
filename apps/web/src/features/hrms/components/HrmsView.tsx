@@ -1,9 +1,11 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Tabs, TabList, TabTrigger, TabContent } from '@/components/ui/Tabs';
 import { usePermissionsStore } from '@/lib/permissions/store';
+import { usePermissions } from '@/lib/permissions/usePermissions';
+import { AppModule, RoleKey } from '@petals/types';
 import { hrApi } from '@/lib/api/hr';
 
 import { AttendanceTab } from './AttendanceTab';
@@ -20,8 +22,39 @@ import type { LeaveRequestItem, HolidayItem } from '../types';
 export function HrmsView() {
   const queryClient = useQueryClient();
   const selectedBranchId = usePermissionsStore((s) => s.selectedBranchId);
+  const { isModuleEnabled, myRole } = usePermissions();
 
-  const [activeTab, setActiveTab] = useState<'attendance' | 'leave' | 'holidays'>('attendance');
+  // Helper to check sub-module permissions with backward compatibility
+  const isSubmoduleActive = (subMod: AppModule, parentMod: AppModule) => {
+    if (myRole === RoleKey.DIRECTOR) return true;
+    const perms = usePermissionsStore.getState().permissions;
+    if (perms && subMod in perms) {
+      return !!perms[subMod]?.enabled;
+    }
+    return isModuleEnabled(parentMod);
+  };
+
+  const isAttendanceEnabled = isSubmoduleActive(AppModule.HRMS_ATTENDANCE, AppModule.HRMS);
+  const isLeaveEnabled = isSubmoduleActive(AppModule.HRMS_LEAVE, AppModule.HRMS);
+  const isHolidaysEnabled = isSubmoduleActive(AppModule.HRMS_HOLIDAYS, AppModule.HRMS);
+
+  const availableTabs = useMemo(() => {
+    const list: Array<{ id: 'attendance' | 'leave' | 'holidays'; label: string }> = [];
+    if (isAttendanceEnabled) list.push({ id: 'attendance', label: 'Attendance' });
+    if (isLeaveEnabled) list.push({ id: 'leave', label: 'Leave' });
+    if (isHolidaysEnabled) list.push({ id: 'holidays', label: 'Holiday Calendar' });
+    return list;
+  }, [isAttendanceEnabled, isLeaveEnabled, isHolidaysEnabled]);
+
+  const [activeTab, setActiveTab] = useState<'attendance' | 'leave' | 'holidays'>(() => {
+    return availableTabs[0]?.id || 'attendance';
+  });
+
+  useEffect(() => {
+    if (availableTabs.length > 0 && !availableTabs.some((t) => t.id === activeTab)) {
+      setActiveTab(availableTabs[0].id);
+    }
+  }, [availableTabs, activeTab]);
 
   // Modals state
   const [isManualEntryOpen, setIsManualEntryOpen] = useState(false);
@@ -34,9 +67,22 @@ export function HrmsView() {
   const [leaveModalAction, setLeaveModalAction] = useState<'approve' | 'reject' | null>(null);
   const [isApproveRejectOpen, setIsApproveRejectOpen] = useState(false);
 
+  // Director availability & leave balance queries
+  const { data: directorAvail } = useQuery({
+    queryKey: ['hr', 'director-availability'],
+    queryFn: () => hrApi.getDirectorAvailability(),
+  });
+
+  const { data: leaveBalance } = useQuery({
+    queryKey: ['hr', 'leave-balance'],
+    queryFn: () => hrApi.getLeaveBalance(),
+  });
+
   // Director away state
-  const [isDirectorAway, setIsDirectorAway] = useState(false);
-  const [directorAwayUntil, setDirectorAwayUntil] = useState<string | undefined>('2026-11-20');
+  const isDirectorAway = directorAvail?.isAway ?? false;
+  const directorAwayUntil = directorAvail?.awayUntil
+    ? new Date(directorAvail.awayUntil).toISOString().split('T')[0]
+    : undefined;
 
   // Holidays state
   const initialHolidays: HolidayItem[] = [
@@ -66,6 +112,7 @@ export function HrmsView() {
 
   const handleApproveRejectSuccess = () => {
     queryClient.invalidateQueries({ queryKey: ['hr', 'leaves'] });
+    queryClient.invalidateQueries({ queryKey: ['hr', 'leave-balance'] });
   };
 
   const handleAddHolidaySuccess = (newHoliday: HolidayItem) => {
@@ -80,40 +127,55 @@ export function HrmsView() {
 
   return (
     <div className="space-y-6 pb-12">
-      {/* 3 Underline Tabs Navigation */}
-      <Tabs value={activeTab} onValueChange={(val) => setActiveTab(val as typeof activeTab)}>
-        <TabList className="mb-4">
-          <TabTrigger value="attendance">Attendance</TabTrigger>
-          <TabTrigger value="leave">Leave</TabTrigger>
-          <TabTrigger value="holidays">Holiday Calendar</TabTrigger>
-        </TabList>
+      {availableTabs.length === 0 ? (
+        <div className="bg-white border border-[#E6D8F1]/60 rounded-card p-12 text-center space-y-3">
+          <p className="font-semibold text-ink text-base">HRMS Access Restricted</p>
+          <p className="text-sm text-gray-500">You do not have permission to view any HRMS tabs. Please contact your Director to enable access.</p>
+        </div>
+      ) : (
+        /* Tabs Navigation */
+        <Tabs value={activeTab} onValueChange={(val) => setActiveTab(val as typeof activeTab)}>
+          <TabList className="mb-4">
+            {availableTabs.map((tab) => (
+              <TabTrigger key={tab.id} value={tab.id}>
+                {tab.label}
+              </TabTrigger>
+            ))}
+          </TabList>
 
-        <TabContent value="attendance">
-          <AttendanceTab
-            onOpenManualEntry={() => setIsManualEntryOpen(true)}
-            branchName={selectedBranchId === 'ALL' ? 'Indiranagar' : 'Current Branch'}
-          />
-        </TabContent>
+          {isAttendanceEnabled && (
+            <TabContent value="attendance">
+              <AttendanceTab
+                onOpenManualEntry={() => setIsManualEntryOpen(true)}
+                branchName={selectedBranchId === 'ALL' ? 'Indiranagar' : 'Current Branch'}
+              />
+            </TabContent>
+          )}
 
-        <TabContent value="leave">
-          <LeaveTab
-            onApplyLeave={() => setIsApplyLeaveOpen(true)}
-            onOpenDirectorAvailability={() => setIsDirectorModalOpen(true)}
-            onRequestAction={handleLeaveActionTrigger}
-            isDirectorAway={isDirectorAway}
-            directorAwayUntil={directorAwayUntil}
-            holidays={holidays}
-          />
-        </TabContent>
+          {isLeaveEnabled && (
+            <TabContent value="leave">
+              <LeaveTab
+                onApplyLeave={() => setIsApplyLeaveOpen(true)}
+                onOpenDirectorAvailability={() => setIsDirectorModalOpen(true)}
+                onRequestAction={handleLeaveActionTrigger}
+                isDirectorAway={isDirectorAway}
+                directorAwayUntil={directorAwayUntil}
+                holidays={holidays}
+              />
+            </TabContent>
+          )}
 
-        <TabContent value="holidays">
-          <HolidayCalendarTab
-            holidays={holidays}
-            onOpenAddHoliday={() => setIsAddHolidayOpen(true)}
-            onDeleteHoliday={handleDeleteHolidaySuccess}
-          />
-        </TabContent>
-      </Tabs>
+          {isHolidaysEnabled && (
+            <TabContent value="holidays">
+              <HolidayCalendarTab
+                holidays={holidays}
+                onOpenAddHoliday={() => setIsAddHolidayOpen(true)}
+                onDeleteHoliday={handleDeleteHolidaySuccess}
+              />
+            </TabContent>
+          )}
+        </Tabs>
+      )}
 
       {/* Manual Entry Modal */}
       <ManualEntryModal
@@ -126,7 +188,11 @@ export function HrmsView() {
       <ApplyLeaveModal
         isOpen={isApplyLeaveOpen}
         onClose={() => setIsApplyLeaveOpen(false)}
-        onSuccess={() => queryClient.invalidateQueries({ queryKey: ['hr', 'leaves'] })}
+        casualLeaveRemaining={leaveBalance?.remaining ?? 8}
+        onSuccess={() => {
+          queryClient.invalidateQueries({ queryKey: ['hr', 'leaves'] });
+          queryClient.invalidateQueries({ queryKey: ['hr', 'leave-balance'] });
+        }}
       />
 
       {/* Approve / Reject Modal */}
@@ -148,9 +214,8 @@ export function HrmsView() {
         onClose={() => setIsDirectorModalOpen(false)}
         isAway={isDirectorAway}
         awayUntil={directorAwayUntil}
-        onUpdateAvailability={(away, until) => {
-          setIsDirectorAway(away);
-          setDirectorAwayUntil(until);
+        onUpdateAvailability={() => {
+          queryClient.invalidateQueries({ queryKey: ['hr', 'director-availability'] });
         }}
       />
 

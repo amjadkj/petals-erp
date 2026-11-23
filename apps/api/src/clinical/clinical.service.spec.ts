@@ -3,6 +3,7 @@ import { ForbiddenException } from '@nestjs/common';
 import { ClinicalService } from './clinical.service';
 import { PrismaService } from '../common/prisma';
 import { VersionService } from '../clinical-history/version.service';
+import { NotificationService } from '../notification/notification.service';
 import { RoleKey } from '@petals/types';
 
 describe('ClinicalService', () => {
@@ -72,6 +73,16 @@ describe('ClinicalService', () => {
         ClinicalService,
         { provide: PrismaService, useValue: mockPrisma },
         { provide: VersionService, useValue: mockVersionService },
+        {
+          provide: NotificationService,
+          useValue: {
+            createNotification: jest.fn().mockResolvedValue({}),
+            getUserNotifications: jest.fn().mockResolvedValue([]),
+            getUnreadCount: jest.fn().mockResolvedValue(0),
+            markAsRead: jest.fn().mockResolvedValue({}),
+            markAllAsRead: jest.fn().mockResolvedValue({ count: 0 }),
+          },
+        },
       ],
     }).compile();
 

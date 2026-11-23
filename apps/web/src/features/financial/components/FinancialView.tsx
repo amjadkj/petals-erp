@@ -6,7 +6,7 @@ import { Tabs, TabList, TabTrigger, TabContent } from '@/components/ui/Tabs';
 import { useToast } from '@/components/ui/Toast';
 import { usePermissions } from '@/lib/permissions/usePermissions';
 import { usePermissionsStore } from '@/lib/permissions/store';
-import { AppModule, PermissionAction, InvoiceStatus, PaymentMethod } from '@petals/types';
+import { AppModule, PermissionAction, InvoiceStatus, PaymentMethod, RoleKey } from '@petals/types';
 import { financeApi } from '@/lib/api/finance';
 
 import { PaymentHero } from './PaymentHero';
@@ -23,15 +23,48 @@ import type { PaymentRow, OverdueAccount } from '../types';
 export function FinancialView() {
   const { showToast } = useToast();
   const queryClient = useQueryClient();
-  const { can } = usePermissions();
+  const { can, isModuleEnabled, myRole } = usePermissions();
   const selectedBranchId = usePermissionsStore((s) => s.selectedBranchId);
 
-  const [activeMainTab, setActiveMainTab] = useState<'payments' | 'overview' | 'expenses' | 'tracking' | 'pnl'>('payments');
+  // Helper to check sub-module permissions with backward compatibility
+  const isSubmoduleActive = (subMod: AppModule, parentMod: AppModule) => {
+    if (myRole === RoleKey.DIRECTOR) return true;
+    const perms = usePermissionsStore.getState().permissions;
+    if (perms && subMod in perms) {
+      return !!perms[subMod]?.enabled;
+    }
+    if (subMod === AppModule.FINANCIAL_PNL) return false;
+    return isModuleEnabled(parentMod);
+  };
+
+  const isPaymentsEnabled = isSubmoduleActive(AppModule.FINANCIAL_PAYMENTS, AppModule.FINANCIAL);
+  const isRevenueEnabled = isSubmoduleActive(AppModule.FINANCIAL_REVENUE, AppModule.FINANCIAL);
+  const isExpensesEnabled = isSubmoduleActive(AppModule.FINANCIAL_EXPENSES, AppModule.FINANCIAL);
+  const isTrackingEnabled = isSubmoduleActive(AppModule.FINANCIAL_TRACKING, AppModule.FINANCIAL);
+  const isPnlEnabled = can(AppModule.FINANCIAL_PNL, PermissionAction.VIEW);
+
+  const availableTabs = React.useMemo(() => {
+    const list: Array<{ id: 'payments' | 'overview' | 'expenses' | 'tracking' | 'pnl'; label: string }> = [];
+    if (isPaymentsEnabled) list.push({ id: 'payments', label: 'Payments & Invoices' });
+    if (isRevenueEnabled) list.push({ id: 'overview', label: 'Revenue Overview' });
+    if (isExpensesEnabled) list.push({ id: 'expenses', label: 'Operating Expenses' });
+    if (isTrackingEnabled) list.push({ id: 'tracking', label: 'Monthly Tracking' });
+    if (isPnlEnabled) list.push({ id: 'pnl', label: 'P&L (Confidential)' });
+    return list;
+  }, [isPaymentsEnabled, isRevenueEnabled, isExpensesEnabled, isTrackingEnabled, isPnlEnabled]);
+
+  const [activeMainTab, setActiveMainTab] = useState<'payments' | 'overview' | 'expenses' | 'tracking' | 'pnl'>(() => {
+    return availableTabs[0]?.id || 'payments';
+  });
+
+  React.useEffect(() => {
+    if (availableTabs.length > 0 && !availableTabs.some((t) => t.id === activeMainTab)) {
+      setActiveMainTab(availableTabs[0].id);
+    }
+  }, [availableTabs, activeMainTab]);
+
   const [isRecordModalOpen, setIsRecordModalOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
-
-  // Check if user has permission to see confidential P&L
-  const hasPnlPermission = can(AppModule.FINANCIAL_PNL, PermissionAction.VIEW);
 
   // Fetch payments
   const { data: paymentsData, isLoading: isPaymentsLoading } = useQuery({
@@ -129,62 +162,76 @@ export function FinancialView() {
   return (
     <div className="space-y-6 pb-12">
       {/* Hero */}
-      <PaymentHero
-        onRecordPayment={() => setIsRecordModalOpen(true)}
-        onExport={handleExport}
-        isExporting={isExporting}
-      />
+      {isPaymentsEnabled && (
+        <PaymentHero
+          onRecordPayment={() => setIsRecordModalOpen(true)}
+          onExport={handleExport}
+          isExporting={isExporting}
+        />
+      )}
 
       {/* 4 Stat Cards */}
-      <PaymentStatCards
-        isLoading={isPaymentsLoading || isInvoicesLoading}
-      />
+      {isPaymentsEnabled && (
+        <PaymentStatCards
+          isLoading={isPaymentsLoading || isInvoicesLoading}
+        />
+      )}
 
       {/* "A gentle reminder can help" overdue panel */}
-      {overdueAccounts.length > 0 && (
+      {isPaymentsEnabled && overdueAccounts.length > 0 && (
         <OverdueReminders accounts={overdueAccounts} />
       )}
 
-      {/* Main Tabs Navigation */}
-      <Tabs value={activeMainTab} onValueChange={(val) => setActiveMainTab(val as typeof activeMainTab)}>
-        <TabList>
-          <TabTrigger value="payments">Payments & Invoices</TabTrigger>
-          <TabTrigger value="overview">Revenue Overview</TabTrigger>
-          <TabTrigger value="expenses">Operating Expenses</TabTrigger>
-          <TabTrigger value="tracking">Monthly Tracking</TabTrigger>
-          {/* P&L tab gated by FINANCIAL_PNL permission */}
-          {hasPnlPermission && (
-            <TabTrigger value="pnl">
-              P&L (Confidential)
-            </TabTrigger>
+      {availableTabs.length === 0 ? (
+        <div className="bg-white border border-[#E6D8F1]/60 rounded-card p-12 text-center space-y-3">
+          <p className="font-semibold text-ink text-base">Financial Access Restricted</p>
+          <p className="text-sm text-gray-500">You do not have permission to view any financial tabs. Please contact your Director to enable access.</p>
+        </div>
+      ) : (
+        /* Main Tabs Navigation */
+        <Tabs value={activeMainTab} onValueChange={(val) => setActiveMainTab(val as typeof activeMainTab)}>
+          <TabList>
+            {availableTabs.map((tab) => (
+              <TabTrigger key={tab.id} value={tab.id}>
+                {tab.label}
+              </TabTrigger>
+            ))}
+          </TabList>
+
+          {isPaymentsEnabled && (
+            <TabContent value="payments">
+              <PaymentsTable
+                payments={paymentRows}
+                isLoading={isPaymentsLoading || isInvoicesLoading}
+              />
+            </TabContent>
           )}
-        </TabList>
 
-        <TabContent value="payments">
-          <PaymentsTable
-            payments={paymentRows}
-            isLoading={isPaymentsLoading || isInvoicesLoading}
-          />
-        </TabContent>
+          {isRevenueEnabled && (
+            <TabContent value="overview">
+              <RevenueOverviewTab branchId={selectedBranchId === 'ALL' ? undefined : selectedBranchId} />
+            </TabContent>
+          )}
 
-        <TabContent value="overview">
-          <RevenueOverviewTab branchId={selectedBranchId === 'ALL' ? undefined : selectedBranchId} />
-        </TabContent>
+          {isExpensesEnabled && (
+            <TabContent value="expenses">
+              <ExpensesTab />
+            </TabContent>
+          )}
 
-        <TabContent value="expenses">
-          <ExpensesTab />
-        </TabContent>
+          {isTrackingEnabled && (
+            <TabContent value="tracking">
+              <MonthlyTrackingTab branchId={selectedBranchId === 'ALL' ? undefined : selectedBranchId} />
+            </TabContent>
+          )}
 
-        <TabContent value="tracking">
-          <MonthlyTrackingTab branchId={selectedBranchId === 'ALL' ? undefined : selectedBranchId} />
-        </TabContent>
-
-        {hasPnlPermission && (
-          <TabContent value="pnl">
-            <PnlTab />
-          </TabContent>
-        )}
-      </Tabs>
+          {isPnlEnabled && (
+            <TabContent value="pnl">
+              <PnlTab />
+            </TabContent>
+          )}
+        </Tabs>
+      )}
 
       {/* Record Payment Modal */}
       <RecordPaymentModal
