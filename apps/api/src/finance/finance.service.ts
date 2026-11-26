@@ -9,6 +9,7 @@ import { Prisma } from '@prisma/client';
 import {
   RoleKey,
   InvoiceStatus,
+  ClientPaymentSummaryDto,
 } from '@petals/types';
 import { PrismaService } from '../common/prisma';
 import { CacheService } from '../common/redis';
@@ -26,6 +27,7 @@ import {
   ExpenseQueryDto,
   PnlQueryDto,
   ExportFinanceDto,
+  ClientWisePaymentQueryDto,
 } from './dto';
 
 const INVOICE_SORT_FIELDS = ['issuedOn', 'dueOn', 'amount', 'createdAt', 'invoiceNo'] as const;
@@ -490,6 +492,100 @@ export class FinanceService {
         { metric: 'Collected', amount: totalCollected },
         { metric: 'Pending', amount: pendingBalance },
       ],
+    };
+  }
+
+  async findClientWisePayments(
+    query: ClientWisePaymentQueryDto,
+    _userId: string,
+    roleKey: RoleKey,
+    userBranchIds: string[],
+  ) {
+    if (roleKey === RoleKey.PARENT) {
+      throw new ForbiddenException('Parents cannot access client-wise finance summary');
+    }
+
+    const where: any = { deletedAt: null };
+
+    if (query.branchId) {
+      if (roleKey !== RoleKey.DIRECTOR && !userBranchIds.includes(query.branchId)) {
+        throw new ForbiddenException('You do not have access to this branch');
+      }
+      where.branchId = query.branchId;
+    } else if (roleKey === RoleKey.MANAGER || roleKey === RoleKey.THERAPIST) {
+      where.branchId = { in: userBranchIds };
+    }
+
+    if (query.status) {
+      where.status = query.status;
+    }
+
+    if (query.search) {
+      where.OR = [
+        { name: { contains: query.search, mode: 'insensitive' } },
+        { clientCode: { contains: query.search, mode: 'insensitive' } },
+      ];
+    }
+
+    const clients = await this.prisma.unscopedClient.client.findMany({
+      where,
+      select: {
+        id: true,
+        clientCode: true,
+        name: true,
+        branch: { select: { name: true } },
+        invoices: {
+          select: {
+            amount: true,
+            status: true,
+            payments: { select: { amount: true } },
+          },
+        },
+      },
+      orderBy: { name: 'asc' },
+    });
+
+    const data: ClientPaymentSummaryDto[] = clients.map((c) => {
+      const totalBilled = c.invoices.reduce((s, i) => s + Number(i.amount), 0);
+      const totalPaid = c.invoices.reduce(
+        (s, i) => s + i.payments.reduce((p, pay) => p + Number(pay.amount), 0),
+        0,
+      );
+      const balanceDue = Math.max(0, totalBilled - totalPaid);
+      const paidSessionCount = c.invoices.filter(
+        (i) => i.status === InvoiceStatus.PAID || i.status === InvoiceStatus.ADVANCE,
+      ).length;
+      const pendingSessionCount = c.invoices.filter(
+        (i) => i.status === InvoiceStatus.PENDING,
+      ).length;
+
+      return {
+        clientId: c.id,
+        clientCode: c.clientCode,
+        clientName: c.name,
+        branchName: c.branch.name,
+        totalBilled,
+        totalPaid,
+        balanceDue,
+        sessionCount: c.invoices.length,
+        paidSessionCount,
+        pendingSessionCount,
+      };
+    });
+
+    const summary = data.reduce(
+      (acc, d) => ({
+        totalBilled: acc.totalBilled + d.totalBilled,
+        totalPaid: acc.totalPaid + d.totalPaid,
+        balanceDue: acc.balanceDue + d.balanceDue,
+      }),
+      { totalBilled: 0, totalPaid: 0, balanceDue: 0 },
+    );
+
+    return {
+      summary,
+      data,
+      total: data.length,
     };
   }
 

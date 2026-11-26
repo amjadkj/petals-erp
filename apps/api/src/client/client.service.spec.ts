@@ -38,6 +38,9 @@ describe('ClientService', () => {
         clientGuardian: {
           upsert: jest.fn(),
         },
+        invoice: {
+          findMany: jest.fn(),
+        },
         role: {
           findUniqueOrThrow: jest.fn(),
         },
@@ -212,6 +215,34 @@ describe('ClientService', () => {
         [],
       );
 
+      expect(res.allowedTabs).toEqual(['overview', 'payment_plan', 'payments']);
+    });
+
+    it('should hide payments tab for PARENT when Director disables PROFILE_PAYMENTS', async () => {
+      const mockClient = {
+        id: 'c-1',
+        branchId: 'b-1',
+        guardians: [
+          {
+            guardian: { userId: 'parent-1' },
+            canViewOverview: true,
+            canViewAssessment: false,
+            canViewPaymentPlan: true,
+            canViewReports: false,
+          },
+        ],
+      };
+      mockPrisma.unscopedClient.client.findUnique.mockResolvedValue(mockClient);
+      mockAccessService.resolvePermission.mockResolvedValue({ allowed: false });
+
+      const res = await service.getHeader(
+        'c-1',
+        'parent-1',
+        'parent-role',
+        RoleKey.PARENT,
+        [],
+      );
+
       expect(res.allowedTabs).toEqual(['overview', 'payment_plan']);
     });
   });
@@ -254,6 +285,56 @@ describe('ClientService', () => {
       );
 
       expect(res.caseHistory).toBeUndefined();
+    });
+  });
+
+  describe('getClientPayments', () => {
+    it('returns summary totals and per-session payment rows', async () => {
+      mockPrisma.unscopedClient.client.findUnique.mockResolvedValue({
+        id: 'c-1',
+        branchId: 'b-1',
+        guardians: [],
+      });
+      mockPrisma.unscopedClient.invoice.findMany.mockResolvedValue([
+        {
+          id: 'inv-1',
+          appointmentId: 'appt-1',
+          invoiceNo: 'INV-KOC-2026-0001',
+          status: 'PAID',
+          amount: 500,
+          issuedOn: new Date('2026-03-01T10:00:00Z'),
+          payments: [{ amount: 500 }],
+          appointment: {
+            id: 'appt-1',
+            startsAt: new Date('2026-03-01T10:00:00Z'),
+            therapist: { user: { name: 'Dr. Neha' }, department: { name: 'OT' } },
+          },
+        },
+        {
+          id: 'inv-2',
+          appointmentId: 'appt-2',
+          invoiceNo: 'INV-KOC-2026-0002',
+          status: 'PENDING',
+          amount: 500,
+          issuedOn: new Date('2026-03-08T10:00:00Z'),
+          payments: [],
+          appointment: {
+            id: 'appt-2',
+            startsAt: new Date('2026-03-08T10:00:00Z'),
+            therapist: { user: { name: 'Dr. Neha' }, department: { name: 'OT' } },
+          },
+        },
+      ]);
+
+      const res = await service.getClientPayments('c-1', {}, 'dir-1', RoleKey.DIRECTOR, []);
+
+      expect(res.summary).toEqual({
+        totalBilled: 1000,
+        totalPaid: 500,
+        balanceDue: 500,
+      });
+      expect(res.data).toHaveLength(2);
+      expect(res.data[0].therapistName).toBe('Dr. Neha');
     });
   });
 });

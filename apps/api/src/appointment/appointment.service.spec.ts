@@ -3,7 +3,9 @@ import { ConflictException, BadRequestException } from '@nestjs/common';
 import { AppointmentService } from './appointment.service';
 import { PrismaService } from '../common/prisma';
 import { CacheService } from '../common/redis';
-import { AppointmentStatus, RoleKey } from '@petals/types';
+import { FinanceService } from '../finance/finance.service';
+import { Prisma } from '@prisma/client';
+import { AppointmentStatus, AppointmentType, InvoiceStatus, PaymentMethod, RevenueCategory, RoleKey } from '@petals/types';
 
 describe('AppointmentService', () => {
   let service: AppointmentService;
@@ -48,7 +50,13 @@ describe('AppointmentService', () => {
         findUnique: jest.fn(),
         update: jest.fn(),
       },
+      invoice: {
+        count: jest.fn(),
+        create: jest.fn(),
+        delete: jest.fn(),
+      },
     },
+    $transaction: jest.fn(),
   };
 
   const mockCache: any = {
@@ -57,14 +65,21 @@ describe('AppointmentService', () => {
     del: jest.fn(),
   };
 
+  const mockFinanceService: any = {
+    invalidateReportsCache: jest.fn(),
+    recordPayment: jest.fn(),
+  };
+
   beforeEach(async () => {
     jest.clearAllMocks();
+    mockPrisma.$transaction.mockImplementation(async (cb: any) => cb(mockPrisma.unscopedClient));
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         AppointmentService,
         { provide: PrismaService, useValue: mockPrisma },
         { provide: CacheService, useValue: mockCache },
+        { provide: FinanceService, useValue: mockFinanceService },
       ],
     }).compile();
 
@@ -328,6 +343,192 @@ describe('AppointmentService', () => {
         }),
       );
       expect(cache.del).toHaveBeenCalledWith('schedule:b1:2026-03-15');
+    });
+  });
+
+  describe('Session Payment Auto-Invoice & Auto-Reversal', () => {
+    it('creates a PENDING invoice on ATTENDED for REGULAR appointment using scheduled session date', async () => {
+      const scheduledAt = new Date('2026-03-20T10:00:00.000Z');
+      prisma.unscopedClient.appointment.findUnique.mockResolvedValue({
+        id: 'appt-1',
+        branchId: 'b1',
+        clientId: 'c1',
+        type: AppointmentType.REGULAR,
+        status: AppointmentStatus.SCHEDULED,
+        startsAt: scheduledAt,
+        branch: { id: 'b1', code: 'KOC', assessmentFee: null },
+        schedule: { plan: { id: 'plan-1', feePerSession: new Prisma.Decimal(750) } },
+        invoice: null,
+      });
+      prisma.unscopedClient.appointment.update.mockResolvedValue({
+        id: 'appt-1',
+        status: AppointmentStatus.ATTENDED,
+      });
+      prisma.unscopedClient.invoice.count.mockResolvedValue(4);
+      prisma.unscopedClient.invoice.create.mockResolvedValue({ id: 'inv-1' });
+
+      await service.updateStatus(
+        'appt-1',
+        { status: AppointmentStatus.ATTENDED },
+        'u-1',
+        RoleKey.MANAGER,
+      );
+
+      expect(prisma.unscopedClient.invoice.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          branchId: 'b1',
+          clientId: 'c1',
+          planId: 'plan-1',
+          appointmentId: 'appt-1',
+          revenueCategory: RevenueCategory.CLINICAL_THERAPY,
+          amount: new Prisma.Decimal(750),
+          issuedOn: scheduledAt,
+          dueOn: scheduledAt,
+          status: InvoiceStatus.PENDING,
+        }),
+      });
+      expect(mockFinanceService.invalidateReportsCache).toHaveBeenCalled();
+    });
+
+    it('creates a PENDING assessment invoice on ATTENDED using branch.assessmentFee', async () => {
+      const scheduledAt = new Date('2026-03-22T09:30:00.000Z');
+      prisma.unscopedClient.appointment.findUnique.mockResolvedValue({
+        id: 'appt-assess',
+        branchId: 'b1',
+        clientId: 'c1',
+        type: AppointmentType.ASSESSMENT,
+        status: AppointmentStatus.SCHEDULED,
+        startsAt: scheduledAt,
+        branch: { id: 'b1', code: 'KOC', assessmentFee: new Prisma.Decimal(1200) },
+        schedule: null,
+        invoice: null,
+      });
+      prisma.unscopedClient.appointment.update.mockResolvedValue({
+        id: 'appt-assess',
+        status: AppointmentStatus.ATTENDED,
+      });
+      prisma.unscopedClient.invoice.count.mockResolvedValue(0);
+      prisma.unscopedClient.invoice.create.mockResolvedValue({ id: 'inv-2' });
+
+      await service.updateStatus(
+        'appt-assess',
+        { status: AppointmentStatus.ATTENDED },
+        'u-1',
+        RoleKey.MANAGER,
+      );
+
+      expect(prisma.unscopedClient.invoice.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          appointmentId: 'appt-assess',
+          planId: null,
+          revenueCategory: RevenueCategory.ASSESSMENT_FEE,
+          amount: new Prisma.Decimal(1200),
+          issuedOn: scheduledAt,
+          dueOn: scheduledAt,
+          status: InvoiceStatus.PENDING,
+        }),
+      });
+    });
+
+    it('skips creating a second invoice when appointment already has an invoice', async () => {
+      prisma.unscopedClient.appointment.findUnique.mockResolvedValue({
+        id: 'appt-1',
+        branchId: 'b1',
+        clientId: 'c1',
+        type: AppointmentType.REGULAR,
+        status: AppointmentStatus.SCHEDULED,
+        startsAt: new Date('2026-03-20T10:00:00.000Z'),
+        branch: { id: 'b1', code: 'KOC', assessmentFee: null },
+        schedule: { plan: { id: 'plan-1', feePerSession: new Prisma.Decimal(750) } },
+        invoice: { id: 'existing-inv', payments: [] },
+      });
+      prisma.unscopedClient.appointment.update.mockResolvedValue({
+        id: 'appt-1',
+        status: AppointmentStatus.ATTENDED,
+      });
+
+      await service.updateStatus(
+        'appt-1',
+        { status: AppointmentStatus.ATTENDED },
+        'u-1',
+        RoleKey.MANAGER,
+      );
+
+      expect(prisma.unscopedClient.invoice.create).not.toHaveBeenCalled();
+    });
+
+    it('auto-reverses (deletes) unpaid PENDING invoice when reverting from ATTENDED', async () => {
+      prisma.unscopedClient.appointment.findUnique.mockResolvedValue({
+        id: 'appt-1',
+        branchId: 'b1',
+        clientId: 'c1',
+        type: AppointmentType.REGULAR,
+        status: AppointmentStatus.ATTENDED,
+        startsAt: new Date('2026-03-20T10:00:00.000Z'),
+        branch: { id: 'b1', code: 'KOC', assessmentFee: null },
+        schedule: null,
+        invoice: { id: 'inv-1', payments: [] },
+      });
+      prisma.unscopedClient.appointment.update.mockResolvedValue({
+        id: 'appt-1',
+        status: AppointmentStatus.SCHEDULED,
+      });
+
+      await service.updateStatus(
+        'appt-1',
+        { status: AppointmentStatus.SCHEDULED },
+        'u-1',
+        RoleKey.MANAGER,
+      );
+
+      expect(prisma.unscopedClient.invoice.delete).toHaveBeenCalledWith({
+        where: { id: 'inv-1' },
+      });
+      expect(mockFinanceService.invalidateReportsCache).toHaveBeenCalled();
+    });
+
+    it('throws ConflictException when reverting ATTENDED appointment that already has payments', async () => {
+      prisma.unscopedClient.appointment.findUnique.mockResolvedValue({
+        id: 'appt-1',
+        branchId: 'b1',
+        clientId: 'c1',
+        type: AppointmentType.REGULAR,
+        status: AppointmentStatus.ATTENDED,
+        startsAt: new Date('2026-03-20T10:00:00.000Z'),
+        branch: { id: 'b1', code: 'KOC', assessmentFee: null },
+        schedule: null,
+        invoice: { id: 'inv-1', payments: [{ id: 'pay-1' }] },
+      });
+
+      await expect(
+        service.updateStatus(
+          'appt-1',
+          { status: AppointmentStatus.SCHEDULED },
+          'u-1',
+          RoleKey.MANAGER,
+        ),
+      ).rejects.toThrow(ConflictException);
+
+      expect(prisma.unscopedClient.invoice.delete).not.toHaveBeenCalled();
+    });
+
+    it('confirmPayment delegates to FinanceService.recordPayment', async () => {
+      prisma.unscopedClient.appointment.findUnique.mockResolvedValue({
+        id: 'appt-1',
+        invoice: { id: 'inv-1' },
+      });
+      mockFinanceService.recordPayment.mockResolvedValue({ payment: { id: 'pay-1' } });
+
+      const dto = { amount: 750, method: PaymentMethod.UPI };
+      await service.confirmPayment('appt-1', dto, 'u-1', RoleKey.MANAGER, ['b1']);
+
+      expect(mockFinanceService.recordPayment).toHaveBeenCalledWith(
+        'inv-1',
+        dto,
+        'u-1',
+        RoleKey.MANAGER,
+        ['b1'],
+      );
     });
   });
 });

@@ -13,6 +13,7 @@ import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { AppModule, PermissionAction, RoleKey } from '@petals/types';
 import { CurrentUser, RequirePermission } from '../common/decorators';
 import { NoStoreInterceptor } from '../client/no-store.interceptor';
+import { RecordPaymentDto } from '../finance/dto';
 import { AppointmentService } from './appointment.service';
 import {
   CreateAppointmentDto,
@@ -112,6 +113,31 @@ export class AppointmentController {
     @CurrentUser('roleKey') roleKey: RoleKey,
   ) {
     return this.appointmentService.updateStatus(id, dto, userId, roleKey);
+  }
+
+  @Get('appointments/:id/payment')
+  @RequirePermission(AppModule.APPOINTMENTS, PermissionAction.VIEW)
+  @ApiOperation({ summary: 'Get appointment with linked session payment status and balance' })
+  async findWithPayment(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser('userId') userId: string,
+    @CurrentUser('roleKey') roleKey: RoleKey,
+    @CurrentUser('branchIds') branchIds: string[] = [],
+  ) {
+    return this.appointmentService.findAppointmentWithPayment(id, userId, roleKey, branchIds);
+  }
+
+  @Post('appointments/:id/payment')
+  @RequirePermission(AppModule.FINANCIAL_PAYMENTS, PermissionAction.CREATE)
+  @ApiOperation({ summary: 'Confirm/record payment for a session appointment' })
+  async confirmPayment(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RecordPaymentDto,
+    @CurrentUser('userId') userId: string,
+    @CurrentUser('roleKey') roleKey: RoleKey,
+    @CurrentUser('branchIds') branchIds: string[] = [],
+  ) {
+    return this.appointmentService.confirmPayment(id, dto, userId, roleKey, branchIds);
   }
 
   @Get('clients/:id/appointments')

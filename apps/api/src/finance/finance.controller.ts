@@ -24,6 +24,7 @@ import {
   ExpenseQueryDto,
   PnlQueryDto,
   ExportFinanceDto,
+  ClientWisePaymentQueryDto,
 } from './dto';
 
 @ApiTags('Finance')
@@ -125,6 +126,18 @@ export class FinanceController {
     @CurrentUser('branchIds') branchIds: string[] = [],
   ) {
     return this.financeService.findMonthlyTracking(month, branchId, userId, roleKey, branchIds);
+  }
+
+  @Get('client-payments')
+  @RequirePermission(AppModule.FINANCIAL_CLIENT_PAYMENTS, PermissionAction.VIEW)
+  @ApiOperation({ summary: 'Client-wise payment summary for Finance tab' })
+  async findClientWisePayments(
+    @Query() query: ClientWisePaymentQueryDto,
+    @CurrentUser('userId') userId: string,
+    @CurrentUser('roleKey') roleKey: RoleKey,
+    @CurrentUser('branchIds') branchIds: string[] = [],
+  ) {
+    return this.financeService.findClientWisePayments(query, userId, roleKey, branchIds);
   }
 
   // ─────────────────────────────────────────────────────────────

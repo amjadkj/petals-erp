@@ -1,5 +1,23 @@
 import { fetcher } from './fetcher';
-import type { ApiResponse, AppointmentDto, AppointmentStatus, AppointmentType } from '@petals/types';
+import type {
+  ApiResponse,
+  AppointmentDto,
+  AppointmentStatus,
+  AppointmentType,
+  InvoiceStatus,
+  PaymentMethod,
+} from '@petals/types';
+
+export interface AppointmentPaymentInfo {
+  id: string;
+  status: AppointmentStatus;
+  paymentStatus: InvoiceStatus | null;
+  invoiceId: string | null;
+  invoiceNo: string | null;
+  invoiceAmount: number | null;
+  invoicePaid: number;
+  invoiceBalance: number | null;
+}
 
 export interface ExtendedAppointment extends Partial<AppointmentDto> {
   id: string;
@@ -29,6 +47,8 @@ export interface ExtendedAppointment extends Partial<AppointmentDto> {
   cancellationReason?: string | null;
   cancelReason?: string | null;
   isConflict?: boolean;
+  paymentStatus?: InvoiceStatus | null;
+  invoiceId?: string | null;
 }
 
 export const appointmentsApi = {
@@ -78,4 +98,16 @@ export const appointmentsApi = {
     const qs = new URLSearchParams({ date, ...(branchId ? { branchId } : {}) }).toString();
     return fetcher<ApiResponse<ExtendedAppointment[]>>(`/appointments/daily?${qs}`, {}, { skipBranchId: true });
   },
+
+  getPayment: (id: string) =>
+    fetcher<ApiResponse<AppointmentPaymentInfo>>(`/appointments/${id}/payment`),
+
+  confirmPayment: (
+    id: string,
+    dto: { amount: number; method: PaymentMethod; receiptNo?: string; paidAt?: string },
+  ) =>
+    fetcher<ApiResponse<unknown>>(`/appointments/${id}/payment`, {
+      method: 'POST',
+      body: JSON.stringify(dto),
+    }),
 };

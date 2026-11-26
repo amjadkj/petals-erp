@@ -143,8 +143,10 @@ export enum AppModule {
   PROFILE_REPORTS = 'PROFILE_REPORTS',
   PROFILE_DOCUMENTS = 'PROFILE_DOCUMENTS',
   PROFILE_SESSIONS = 'PROFILE_SESSIONS',
+  PROFILE_PAYMENTS = 'PROFILE_PAYMENTS',
   FINANCIAL = 'FINANCIAL',
   FINANCIAL_PAYMENTS = 'FINANCIAL_PAYMENTS',
+  FINANCIAL_CLIENT_PAYMENTS = 'FINANCIAL_CLIENT_PAYMENTS',
   FINANCIAL_REVENUE = 'FINANCIAL_REVENUE',
   FINANCIAL_EXPENSES = 'FINANCIAL_EXPENSES',
   FINANCIAL_TRACKING = 'FINANCIAL_TRACKING',
@@ -292,6 +294,32 @@ export interface PaymentDto {
   method: PaymentMethod;
   notes?: string | null;
   createdAt: string;
+}
+
+export interface SessionPaymentDto {
+  appointmentId: string | null;
+  invoiceId: string;
+  invoiceNo: string;
+  invoiceStatus: InvoiceStatus;
+  sessionAmount: number;
+  paidAmount: number;
+  balanceDue: number;
+  sessionDate: string;
+  therapistName: string;
+  departmentName: string;
+}
+
+export interface ClientPaymentSummaryDto {
+  clientId: string;
+  clientCode: string;
+  clientName: string;
+  branchName: string;
+  totalBilled: number;
+  totalPaid: number;
+  balanceDue: number;
+  sessionCount: number;
+  paidSessionCount: number;
+  pendingSessionCount: number;
 }
 
 export interface LeadDto {

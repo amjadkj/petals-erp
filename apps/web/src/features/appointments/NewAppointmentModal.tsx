@@ -234,22 +234,20 @@ export function NewAppointmentModal({
               type="button"
               onClick={() => setAppointmentType(AppointmentType.REGULAR)}
               disabled={!!assessmentLead}
-              className={`px-3 py-1.5 rounded-btn text-xs font-semibold border transition-all ${
-                appointmentType === AppointmentType.REGULAR
+              className={`px-3 py-1.5 rounded-btn text-xs font-semibold border transition-all ${appointmentType === AppointmentType.REGULAR
                   ? 'bg-purple-600 text-white border-purple-600 shadow-xs'
                   : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
-              }`}
+                }`}
             >
               Regular Session
             </button>
             <button
               type="button"
               onClick={() => setAppointmentType(AppointmentType.ASSESSMENT)}
-              className={`px-3 py-1.5 rounded-btn text-xs font-semibold border transition-all flex items-center gap-1.5 ${
-                appointmentType === AppointmentType.ASSESSMENT
+              className={`px-3 py-1.5 rounded-btn text-xs font-semibold border transition-all flex items-center gap-1.5 ${appointmentType === AppointmentType.ASSESSMENT
                   ? 'bg-purple-600 text-white border-purple-600 shadow-xs'
                   : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
-              }`}
+                }`}
             >
               <Stethoscope className="w-3.5 h-3.5" />
               <span>Initial Assessment</span>
@@ -283,6 +281,16 @@ export function NewAppointmentModal({
           </div>
         ) : (
           <div className="space-y-1.5">
+
+            {/* Assigned Therapist */}
+            <Select
+              label="Assigned Therapist"
+              required
+              value={therapistId}
+              onChange={(e) => setTherapistId(e.target.value)}
+              options={therapistOptions}
+            />
+
             <Input
               label="Search Client"
               placeholder="Type name or client code..."
@@ -298,15 +306,6 @@ export function NewAppointmentModal({
             />
           </div>
         )}
-
-        {/* Assigned Therapist */}
-        <Select
-          label="Assigned Therapist"
-          required
-          value={therapistId}
-          onChange={(e) => setTherapistId(e.target.value)}
-          options={therapistOptions}
-        />
 
         {/* Date & Start Time */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">

@@ -272,11 +272,10 @@ export function LeaveTab({
             <Button
               variant="outline"
               onClick={onOpenDirectorAvailability}
-              className={`flex items-center gap-2 text-xs h-10 ${
-                isEffectiveDirectorAway
-                  ? 'border-warning text-warning bg-warning-bg/40 font-semibold'
-                  : ''
-              }`}
+              className={`flex items-center gap-2 text-xs h-10 ${isEffectiveDirectorAway
+                ? 'border-warning text-warning bg-warning-bg/40 font-semibold'
+                : ''
+                }`}
             >
               <UserCheck className="w-4 h-4" />
               <span>

@@ -6,4 +6,5 @@ export * from './payment-query.dto';
 export * from './expense-query.dto';
 export * from './pnl-query.dto';
 export * from './export-finance.dto';
+export * from './client-wise-payment-query.dto';
 

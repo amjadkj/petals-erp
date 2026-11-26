@@ -2,16 +2,21 @@
 
 import React from 'react';
 import Link from 'next/link';
-import { useQuery } from '@tanstack/react-query';
-import { Drawer, Button, StatusChip, useToast } from '@/components/ui';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Drawer, Button, StatusChip, Input, Select, useToast } from '@/components/ui';
 import { ExtendedAppointment, appointmentsApi } from '@/lib/api/appointments';
 import { clientsApi } from '@/lib/api/clients';
-import { AppointmentStatus, RoleKey, AppModule, PermissionAction } from '@petals/types';
+import { formatINR } from '@/lib/formatters';
+import {
+  AppointmentStatus,
+  RoleKey,
+  AppModule,
+  PermissionAction,
+  PaymentMethod,
+} from '@petals/types';
 import { usePermissions } from '@/lib/permissions/usePermissions';
 import {
   Calendar,
-  Clock,
-  MapPin,
   User,
   CheckCircle2,
   XCircle,
@@ -20,6 +25,7 @@ import {
   ArrowUpRight,
   Target,
   FileText,
+  CreditCard,
 } from 'lucide-react';
 import { format } from 'date-fns';
 
@@ -43,9 +49,30 @@ export function SessionDetailDrawer({
   role,
 }: SessionDetailDrawerProps) {
   const { showToast } = useToast();
+  const queryClient = useQueryClient();
   const { can } = usePermissions();
   const canUpdate = can(AppModule.APPOINTMENTS, PermissionAction.UPDATE);
+  const canConfirmPayment = can(AppModule.FINANCIAL_PAYMENTS, PermissionAction.CREATE);
   const [isUpdating, setIsUpdating] = React.useState(false);
+  const [isPaying, setIsPaying] = React.useState(false);
+  const [payAmount, setPayAmount] = React.useState('');
+  const [payMethod, setPayMethod] = React.useState<PaymentMethod>(PaymentMethod.UPI);
+
+  const { data: paymentInfo, isLoading: isLoadingPayment } = useQuery({
+    queryKey: ['appointment-payment', appointment?.id],
+    queryFn: async () => {
+      if (!appointment?.id) return null;
+      const res = await appointmentsApi.getPayment(appointment.id);
+      return res?.data ?? null;
+    },
+    enabled: !!appointment?.id && isOpen,
+  });
+
+  React.useEffect(() => {
+    if (paymentInfo?.invoiceBalance !== null && paymentInfo?.invoiceBalance !== undefined) {
+      setPayAmount(String(paymentInfo.invoiceBalance));
+    }
+  }, [paymentInfo?.invoiceBalance]);
 
   // Fetch client goals (Long-Term Goal)
   const { data: goalsData, isLoading: isLoadingGoals } = useQuery({
@@ -132,12 +159,41 @@ export function SessionDetailDrawer({
     try {
       await appointmentsApi.updateStatus(appointment.id, status);
       showToast(`Appointment marked as ${status.toLowerCase()}`, 'success');
+      queryClient.invalidateQueries({ queryKey: ['appointment-payment', appointment.id] });
+      queryClient.invalidateQueries({ queryKey: ['finance'] });
+      queryClient.invalidateQueries({ queryKey: ['client-payments'] });
       onRefresh();
       onClose();
     } catch (err: any) {
       showToast(err?.message || 'Failed to update status', 'error');
     } finally {
       setIsUpdating(false);
+    }
+  };
+
+  const handleConfirmPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const numericAmount = Number(payAmount);
+    if (!numericAmount || numericAmount <= 0) {
+      showToast('Enter a valid payment amount', 'error');
+      return;
+    }
+    setIsPaying(true);
+    try {
+      await appointmentsApi.confirmPayment(appointment.id, {
+        amount: numericAmount,
+        method: payMethod,
+      });
+      showToast('Session payment confirmed', 'success');
+      queryClient.invalidateQueries({ queryKey: ['appointment-payment', appointment.id] });
+      queryClient.invalidateQueries({ queryKey: ['appointments'] });
+      queryClient.invalidateQueries({ queryKey: ['finance'] });
+      queryClient.invalidateQueries({ queryKey: ['client-payments'] });
+      onRefresh();
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to confirm payment', 'error');
+    } finally {
+      setIsPaying(false);
     }
   };
 
@@ -287,7 +343,7 @@ export function SessionDetailDrawer({
             </div>
           </div>
 
-          <div className="flex items-start gap-3">
+          {/* <div className="flex items-start gap-3">
             <MapPin className="w-4 h-4 text-purple-600 mt-0.5 shrink-0" />
             <div>
               <span className="text-xs font-semibold text-ink">
@@ -295,7 +351,7 @@ export function SessionDetailDrawer({
               </span>
               <p className="text-xs text-gray-500">Main Facility</p>
             </div>
-          </div>
+          </div> */}
         </div>
 
         {/* Long-Term Goal set by therapist */}
@@ -346,6 +402,82 @@ export function SessionDetailDrawer({
             </p>
           </div>
         )}
+
+        {/* Session Payment */}
+        <div className="space-y-3 pt-3 border-t border-[#E6D8F1]/40">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5 text-[11px] font-bold text-purple-800 uppercase tracking-wider">
+              <CreditCard className="w-3.5 h-3.5 text-purple-600" />
+              <span>Session Payment</span>
+            </div>
+            {paymentInfo?.paymentStatus ? (
+              <StatusChip status={paymentInfo.paymentStatus} />
+            ) : (
+              <span className="text-[11px] font-medium text-gray-400">Not Billed</span>
+            )}
+          </div>
+
+          {isLoadingPayment ? (
+            <div className="h-14 bg-gray-100 rounded-btn animate-pulse" />
+          ) : paymentInfo?.invoiceId ? (
+            <div className="p-3 bg-purple-50/40 rounded-btn border border-purple-100 space-y-2 text-xs">
+              <div className="flex justify-between text-gray-600">
+                <span>Invoice {paymentInfo.invoiceNo}</span>
+                <span className="font-semibold text-ink">
+                  {formatINR(paymentInfo.invoiceAmount ?? 0)}
+                </span>
+              </div>
+              <div className="flex justify-between text-gray-600">
+                <span>Paid / Balance</span>
+                <span className="font-medium text-ink">
+                  {formatINR(paymentInfo.invoicePaid)} /{' '}
+                  <span className="font-semibold text-amber-700">
+                    {formatINR(paymentInfo.invoiceBalance ?? 0)}
+                  </span>
+                </span>
+              </div>
+
+              {canConfirmPayment && (paymentInfo.invoiceBalance ?? 0) > 0 && (
+                <form onSubmit={handleConfirmPayment} className="pt-2 border-t border-purple-100 space-y-2">
+                  <div className="grid grid-cols-2 gap-2">
+                    <Input
+                      type="number"
+                      min="1"
+                      step="0.01"
+                      value={payAmount}
+                      onChange={(e) => setPayAmount(e.target.value)}
+                      placeholder="Amount"
+                      aria-label="Payment amount"
+                    />
+                    <Select
+                      value={payMethod}
+                      onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}
+                      aria-label="Payment method"
+                      options={[
+                        { value: PaymentMethod.UPI, label: 'UPI' },
+                        { value: PaymentMethod.CASH, label: 'Cash' },
+                        { value: PaymentMethod.CARD, label: 'Card' },
+                        { value: PaymentMethod.BANK_TRANSFER, label: 'Bank Transfer' },
+                      ]}
+                    />
+                  </div>
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    disabled={isPaying}
+                    className="w-full h-8 text-xs font-semibold"
+                  >
+                    {isPaying ? 'Confirming...' : 'Confirm Payment'}
+                  </Button>
+                </form>
+              )}
+            </div>
+          ) : (
+            <p className="text-xs text-gray-400 italic">
+              Invoice is automatically generated when the session is marked Attended.
+            </p>
+          )}
+        </div>
       </div>
     </Drawer>
   );

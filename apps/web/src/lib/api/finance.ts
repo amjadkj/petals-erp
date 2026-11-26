@@ -1,5 +1,21 @@
 import { fetcher } from './fetcher';
-import type { ApiResponse, InvoiceDto, PaymentDto } from '@petals/types';
+import type {
+  ApiResponse,
+  ClientPaymentSummaryDto,
+  ClientStatus,
+  InvoiceDto,
+  PaymentDto,
+} from '@petals/types';
+
+export interface ClientWisePaymentsResponse {
+  summary: {
+    totalBilled: number;
+    totalPaid: number;
+    balanceDue: number;
+  };
+  data: ClientPaymentSummaryDto[];
+  total: number;
+}
 
 export const financeApi = {
   getPayments: (params?: Record<string, string>) => {
@@ -32,6 +48,22 @@ export const financeApi = {
   getMonthlyTracking: (month: string, branchId?: string) => {
     const qs = new URLSearchParams({ month, ...(branchId ? { branchId } : {}) }).toString();
     return fetcher<ApiResponse<unknown>>(`/finance/monthly-tracking?${qs}`, {}, { skipBranchId: !!branchId });
+  },
+
+  getClientWisePayments: (params?: {
+    branchId?: string;
+    search?: string;
+    status?: ClientStatus;
+  }) => {
+    const entries = Object.entries(params || {}).filter(([, v]) => Boolean(v)) as Array<
+      [string, string]
+    >;
+    const qs = entries.length ? '?' + new URLSearchParams(entries).toString() : '';
+    return fetcher<ApiResponse<ClientWisePaymentsResponse>>(
+      `/finance/client-payments${qs}`,
+      {},
+      { skipBranchId: !!params?.branchId },
+    );
   },
 
   getExpenses: (params?: Record<string, string>) => {

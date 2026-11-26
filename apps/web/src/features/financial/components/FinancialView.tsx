@@ -8,6 +8,8 @@ import { usePermissions } from '@/lib/permissions/usePermissions';
 import { usePermissionsStore } from '@/lib/permissions/store';
 import { AppModule, PermissionAction, InvoiceStatus, PaymentMethod, RoleKey } from '@petals/types';
 import { financeApi } from '@/lib/api/finance';
+import { branchesApi } from '@/lib/api/branches';
+import { Button, Input } from '@/components/ui';
 
 import { PaymentHero } from './PaymentHero';
 import { PaymentStatCards } from './PaymentStatCards';
@@ -18,6 +20,7 @@ import { RevenueOverviewTab } from './RevenueOverviewTab';
 import { PnlTab } from './PnlTab';
 import { ExpensesTab } from './ExpensesTab';
 import { MonthlyTrackingTab } from './MonthlyTrackingTab';
+import { ClientWisePaymentsTab } from './ClientWisePaymentsTab';
 import type { PaymentRow, OverdueAccount } from '../types';
 
 export function FinancialView() {
@@ -38,22 +41,29 @@ export function FinancialView() {
   };
 
   const isPaymentsEnabled = isSubmoduleActive(AppModule.FINANCIAL_PAYMENTS, AppModule.FINANCIAL);
+  const isClientPaymentsEnabled = isSubmoduleActive(AppModule.FINANCIAL_CLIENT_PAYMENTS, AppModule.FINANCIAL);
   const isRevenueEnabled = isSubmoduleActive(AppModule.FINANCIAL_REVENUE, AppModule.FINANCIAL);
   const isExpensesEnabled = isSubmoduleActive(AppModule.FINANCIAL_EXPENSES, AppModule.FINANCIAL);
   const isTrackingEnabled = isSubmoduleActive(AppModule.FINANCIAL_TRACKING, AppModule.FINANCIAL);
   const isPnlEnabled = can(AppModule.FINANCIAL_PNL, PermissionAction.VIEW);
 
   const availableTabs = React.useMemo(() => {
-    const list: Array<{ id: 'payments' | 'overview' | 'expenses' | 'tracking' | 'pnl'; label: string }> = [];
+    const list: Array<{
+      id: 'payments' | 'client-payments' | 'overview' | 'expenses' | 'tracking' | 'pnl';
+      label: string;
+    }> = [];
     if (isPaymentsEnabled) list.push({ id: 'payments', label: 'Payments & Invoices' });
+    if (isClientPaymentsEnabled) list.push({ id: 'client-payments', label: 'Client-Wise Payments' });
     if (isRevenueEnabled) list.push({ id: 'overview', label: 'Revenue Overview' });
     if (isExpensesEnabled) list.push({ id: 'expenses', label: 'Operating Expenses' });
     if (isTrackingEnabled) list.push({ id: 'tracking', label: 'Monthly Tracking' });
     if (isPnlEnabled) list.push({ id: 'pnl', label: 'P&L (Confidential)' });
     return list;
-  }, [isPaymentsEnabled, isRevenueEnabled, isExpensesEnabled, isTrackingEnabled, isPnlEnabled]);
+  }, [isPaymentsEnabled, isClientPaymentsEnabled, isRevenueEnabled, isExpensesEnabled, isTrackingEnabled, isPnlEnabled]);
 
-  const [activeMainTab, setActiveMainTab] = useState<'payments' | 'overview' | 'expenses' | 'tracking' | 'pnl'>(() => {
+  const [activeMainTab, setActiveMainTab] = useState<
+    'payments' | 'client-payments' | 'overview' | 'expenses' | 'tracking' | 'pnl'
+  >(() => {
     return availableTabs[0]?.id || 'payments';
   });
 
@@ -65,6 +75,50 @@ export function FinancialView() {
 
   const [isRecordModalOpen, setIsRecordModalOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [assessmentFeeInput, setAssessmentFeeInput] = useState('');
+  const [isSavingFee, setIsSavingFee] = useState(false);
+
+  const canManageAssessmentFee =
+    (myRole === RoleKey.DIRECTOR || myRole === RoleKey.MANAGER) &&
+    Boolean(selectedBranchId) &&
+    selectedBranchId !== 'ALL';
+
+  const { data: selectedBranchData } = useQuery({
+    queryKey: ['branch', selectedBranchId],
+    queryFn: async () => {
+      const res = await branchesApi.getBranch(selectedBranchId!);
+      return (res?.data ?? null) as { assessmentFee?: number | string | null } | null;
+    },
+    enabled: canManageAssessmentFee,
+  });
+
+  React.useEffect(() => {
+    if (selectedBranchData?.assessmentFee !== undefined && selectedBranchData?.assessmentFee !== null) {
+      setAssessmentFeeInput(String(selectedBranchData.assessmentFee));
+    } else {
+      setAssessmentFeeInput('');
+    }
+  }, [selectedBranchData?.assessmentFee]);
+
+  const handleSaveAssessmentFee = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedBranchId || selectedBranchId === 'ALL') return;
+    const fee = Number(assessmentFeeInput);
+    if (isNaN(fee) || fee < 0) {
+      showToast('Enter a valid non-negative assessment fee', 'error');
+      return;
+    }
+    setIsSavingFee(true);
+    try {
+      await branchesApi.updateAssessmentFee(selectedBranchId, fee);
+      showToast('Branch assessment fee updated', 'success');
+      queryClient.invalidateQueries({ queryKey: ['branch', selectedBranchId] });
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to update assessment fee', 'error');
+    } finally {
+      setIsSavingFee(false);
+    }
+  };
 
   // Fetch payments
   const { data: paymentsData, isLoading: isPaymentsLoading } = useQuery({
@@ -182,6 +236,36 @@ export function FinancialView() {
         <OverdueReminders accounts={overdueAccounts} />
       )}
 
+      {/* Branch Fixed Assessment Fee (Director / Manager) */}
+      {canManageAssessmentFee && (
+        <form
+          onSubmit={handleSaveAssessmentFee}
+          className="bg-white border border-[#E6D8F1]/60 rounded-card p-4 flex flex-wrap items-center justify-between gap-3"
+        >
+          <div>
+            <p className="text-xs font-semibold text-ink">Fixed Assessment Fee (Selected Branch)</p>
+            <p className="text-[11px] text-gray-500">
+              Automatically billed when an assessment appointment is marked Attended.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Input
+              type="number"
+              min="0"
+              step="0.01"
+              value={assessmentFeeInput}
+              onChange={(e) => setAssessmentFeeInput(e.target.value)}
+              placeholder="e.g. 1000"
+              className="w-36"
+              aria-label="Branch assessment fee"
+            />
+            <Button type="submit" variant="outline" disabled={isSavingFee} className="h-9 text-xs">
+              {isSavingFee ? 'Saving...' : 'Save Rate'}
+            </Button>
+          </div>
+        </form>
+      )}
+
       {availableTabs.length === 0 ? (
         <div className="bg-white border border-[#E6D8F1]/60 rounded-card p-12 text-center space-y-3">
           <p className="font-semibold text-ink text-base">Financial Access Restricted</p>
@@ -204,6 +288,12 @@ export function FinancialView() {
                 payments={paymentRows}
                 isLoading={isPaymentsLoading || isInvoicesLoading}
               />
+            </TabContent>
+          )}
+
+          {isClientPaymentsEnabled && (
+            <TabContent value="client-payments">
+              <ClientWisePaymentsTab branchId={selectedBranchId === 'ALL' ? undefined : selectedBranchId} />
             </TabContent>
           )}
 

@@ -109,5 +109,21 @@ describe('BranchService', () => {
       ).rejects.toThrow(NotFoundException);
     });
   });
+
+  describe('updateAssessmentFee', () => {
+    it('allows Director to update assessment fee for any branch', async () => {
+      mockPrisma.unscopedClient.branch.findUnique.mockResolvedValue({ id: 'b2' });
+      mockPrisma.unscopedClient.branch.update.mockResolvedValue({ id: 'b2', assessmentFee: 1500 });
+
+      const res = await service.updateAssessmentFee('b2', 1500, [], true);
+      expect(res.assessmentFee).toBe(1500);
+    });
+
+    it('rejects Manager updating assessment fee for an unassigned branch', async () => {
+      await expect(
+        service.updateAssessmentFee('b2', 1500, ['b1'], false),
+      ).rejects.toThrow(ForbiddenException);
+    });
+  });
 });
 

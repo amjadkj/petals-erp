@@ -65,6 +65,17 @@ export const MATRIX_ROWS: MatrixRowDefinition[] = [
     parentModule: AppModule.CLIENTS,
   },
   {
+    module: AppModule.PROFILE_PAYMENTS,
+    label: 'Client Payments',
+    isSubModule: true,
+    parentModule: AppModule.CLIENTS,
+    notApplicableActions: [
+      PermissionAction.CREATE,
+      PermissionAction.UPDATE,
+      PermissionAction.DELETE,
+    ],
+  },
+  {
     module: AppModule.FINANCIAL,
     label: 'Financial & Invoicing',
   },
@@ -73,6 +84,17 @@ export const MATRIX_ROWS: MatrixRowDefinition[] = [
     label: 'Payments & Invoices',
     isSubModule: true,
     parentModule: AppModule.FINANCIAL,
+  },
+  {
+    module: AppModule.FINANCIAL_CLIENT_PAYMENTS,
+    label: 'Client-Wise Payments',
+    isSubModule: true,
+    parentModule: AppModule.FINANCIAL,
+    notApplicableActions: [
+      PermissionAction.CREATE,
+      PermissionAction.UPDATE,
+      PermissionAction.DELETE,
+    ],
   },
   {
     module: AppModule.FINANCIAL_REVENUE,

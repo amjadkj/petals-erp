@@ -568,6 +568,7 @@ export class AccessService {
   private getParentModule(module: AppModule): AppModule | null {
     switch (module) {
       case AppModule.FINANCIAL_PAYMENTS:
+      case AppModule.FINANCIAL_CLIENT_PAYMENTS:
       case AppModule.FINANCIAL_REVENUE:
       case AppModule.FINANCIAL_EXPENSES:
       case AppModule.FINANCIAL_TRACKING:

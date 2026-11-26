@@ -20,6 +20,7 @@ import {
   UpdateClientDto,
   ClientQueryDto,
   CreateGuardianDto,
+  ClientPaymentsQueryDto,
 } from './dto';
 
 @ApiTags('Clients')
@@ -94,6 +95,19 @@ export class ClientController {
     @CurrentUser('branchIds') branchIds: string[] = [],
   ) {
     return this.clientService.getGuardians(id, userId, roleKey, branchIds);
+  }
+
+  @Get(':id/payments')
+  @RequirePermission(AppModule.PROFILE_PAYMENTS, PermissionAction.VIEW)
+  @ApiOperation({ summary: 'Client payments tab: totals (billed, paid, pending) and per-session history' })
+  async getClientPayments(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: ClientPaymentsQueryDto,
+    @CurrentUser('userId') userId: string,
+    @CurrentUser('roleKey') roleKey: RoleKey,
+    @CurrentUser('branchIds') branchIds: string[] = [],
+  ) {
+    return this.clientService.getClientPayments(id, query, userId, roleKey, branchIds);
   }
 
   @Post(':id/guardians')

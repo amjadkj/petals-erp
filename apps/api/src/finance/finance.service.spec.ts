@@ -324,4 +324,43 @@ describe('FinanceService', () => {
       ).rejects.toThrow(BadRequestException);
     });
   });
+
+  describe('Client-wise Payments Summary', () => {
+    it('aggregates billing totals per client and scopes Manager to assigned branches', async () => {
+      prisma.unscopedClient.client.findMany.mockResolvedValue([
+        {
+          id: 'c-1',
+          clientCode: 'KOC-2026-0001',
+          name: 'Aarav',
+          branch: { name: 'Kochi' },
+          invoices: [
+            { amount: 500, status: InvoiceStatus.PAID, payments: [{ amount: 500 }] },
+            { amount: 500, status: InvoiceStatus.PENDING, payments: [] },
+          ],
+        },
+      ]);
+
+      const res = await service.findClientWisePayments({}, 'mgr-1', RoleKey.MANAGER, ['b-1']);
+
+      expect(prisma.unscopedClient.client.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ branchId: { in: ['b-1'] } }),
+        }),
+      );
+      expect(res.summary).toEqual({ totalBilled: 1000, totalPaid: 500, balanceDue: 500 });
+      expect(res.data[0]).toEqual(
+        expect.objectContaining({
+          clientId: 'c-1',
+          paidSessionCount: 1,
+          pendingSessionCount: 1,
+        }),
+      );
+    });
+
+    it('rejects PARENT role from accessing client-wise finance view', async () => {
+      await expect(
+        service.findClientWisePayments({}, 'parent-1', RoleKey.PARENT, []),
+      ).rejects.toThrow(ForbiddenException);
+    });
+  });
 });

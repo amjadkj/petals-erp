@@ -35,6 +35,7 @@ export class BranchService {
         address: dto.address,
         phone: dto.phone,
         timezone: dto.timezone || 'Asia/Kolkata',
+        assessmentFee: dto.assessmentFee !== undefined ? new Prisma.Decimal(dto.assessmentFee) : undefined,
         isActive: dto.isActive !== undefined ? dto.isActive : true,
       },
     });
@@ -113,6 +114,29 @@ export class BranchService {
     return this.prisma.unscopedClient.branch.update({
       where: { id },
       data: dto,
+    });
+  }
+
+  async updateAssessmentFee(
+    id: string,
+    assessmentFee: number,
+    userBranchIds: string[],
+    isDirector: boolean,
+  ) {
+    if (!isDirector && !userBranchIds.includes(id)) {
+      throw new ForbiddenException('You do not have access to this branch');
+    }
+
+    const branch = await this.prisma.unscopedClient.branch.findUnique({
+      where: { id },
+    });
+    if (!branch) {
+      throw new NotFoundException(`Branch with ID '${id}' not found`);
+    }
+
+    return this.prisma.unscopedClient.branch.update({
+      where: { id },
+      data: { assessmentFee: new Prisma.Decimal(assessmentFee) },
     });
   }
 

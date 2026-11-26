@@ -13,7 +13,7 @@ import { RoleKey } from '@petals/types';
 import { CurrentUser, Roles } from '../common/decorators';
 import { IRequestContext } from '../common/context/request-context';
 import { BranchService } from './branch.service';
-import { CreateBranchDto, UpdateBranchDto, BranchQueryDto } from './dto';
+import { CreateBranchDto, UpdateBranchDto, BranchQueryDto, UpdateAssessmentFeeDto } from './dto';
 
 @ApiTags('Branches')
 @ApiBearerAuth()
@@ -60,6 +60,19 @@ export class BranchController {
     @Body() dto: UpdateBranchDto,
   ) {
     return this.branchService.update(id, dto);
+  }
+
+  @Patch(':id/assessment-fee')
+  @Roles(RoleKey.DIRECTOR, RoleKey.MANAGER)
+  @ApiOperation({ summary: 'Set fixed assessment fee for a branch (Director or assigned Manager)' })
+  updateAssessmentFee(
+    @Param('id') id: string,
+    @Body() dto: UpdateAssessmentFeeDto,
+    @CurrentUser() user: IRequestContext,
+  ) {
+    const isDirector = user.roleKey === RoleKey.DIRECTOR;
+    const branchIds = user.branchIds || [];
+    return this.branchService.updateAssessmentFee(id, dto.assessmentFee, branchIds, isDirector);
   }
 
   @Delete(':id')

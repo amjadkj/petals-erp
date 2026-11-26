@@ -3,7 +3,15 @@ import {
   NotFoundException,
   ForbiddenException,
 } from '@nestjs/common';
-import { AppointmentStatus, ClientStatus, RoleKey, AppModule, PermissionAction } from '@petals/types';
+import {
+  AppointmentStatus,
+  ClientStatus,
+  RoleKey,
+  AppModule,
+  PermissionAction,
+  InvoiceStatus,
+  SessionPaymentDto,
+} from '@petals/types';
 import { PrismaService } from '../common/prisma';
 import { buildOrderBy, buildOffsetPagination, buildOffsetMeta } from '../common/pagination';
 import { hashPassword } from '../common/crypto';
@@ -14,6 +22,7 @@ import {
   UpdateClientDto,
   ClientQueryDto,
   CreateGuardianDto,
+  ClientPaymentsQueryDto,
 } from './dto';
 
 const CLIENT_SORT_FIELDS = ['name', 'createdAt', 'clientCode', 'status', 'dob'] as const;
@@ -22,6 +31,7 @@ export const ALL_PROFILE_TABS = [
   'overview',
   'assessment',
   'payment_plan',
+  'payments',
   'progress',
   'reports',
   'documents',
@@ -32,6 +42,7 @@ const TAB_MODULE_MAP: Record<string, AppModule> = {
   overview: AppModule.PROFILE_OVERVIEW,
   assessment: AppModule.PROFILE_ASSESSMENT,
   payment_plan: AppModule.PROFILE_PAYMENT_PLAN,
+  payments: AppModule.PROFILE_PAYMENTS,
   progress: AppModule.PROFILE_PROGRESS,
   reports: AppModule.PROFILE_REPORTS,
   documents: AppModule.PROFILE_DOCUMENTS,
@@ -388,6 +399,90 @@ export class ClientService {
   }
 
   /**
+   * Payments tab: GET /clients/:id/payments
+   * Returns total billed, total paid, pending balance, and per-session invoice history.
+   */
+  async getClientPayments(
+    clientId: string,
+    query: ClientPaymentsQueryDto,
+    userId: string,
+    roleKey: RoleKey,
+    userBranchIds: string[],
+  ) {
+    const client = await this.findClientWithAccessCheck(clientId, userId, roleKey, userBranchIds);
+
+    if (roleKey === RoleKey.PARENT) {
+      const cg = client.guardians.find((g: any) => g.guardian.userId === userId);
+      if (!cg || !cg.canViewPaymentPlan) {
+        throw new ForbiddenException('Parent is not authorized to view the Payments tab for this client');
+      }
+    }
+
+    const where: any = { clientId };
+    if (query.status) {
+      where.status = query.status;
+    }
+    if (query.from || query.to) {
+      where.issuedOn = {
+        ...(query.from ? { gte: new Date(query.from) } : {}),
+        ...(query.to ? { lte: new Date(query.to) } : {}),
+      };
+    }
+
+    const invoices = await this.prisma.unscopedClient.invoice.findMany({
+      where,
+      include: {
+        payments: { select: { amount: true } },
+        appointment: {
+          select: {
+            id: true,
+            startsAt: true,
+            therapist: {
+              select: {
+                user: { select: { name: true } },
+                department: { select: { name: true } },
+              },
+            },
+          },
+        },
+      },
+      orderBy: { issuedOn: 'desc' },
+    });
+
+    const totalBilled = invoices.reduce((s, i) => s + Number(i.amount), 0);
+    const totalPaid = invoices.reduce(
+      (s, i) => s + i.payments.reduce((p, pay) => p + Number(pay.amount), 0),
+      0,
+    );
+    const balanceDue = Math.max(0, totalBilled - totalPaid);
+
+    const data: SessionPaymentDto[] = invoices.map((inv) => {
+      const paid = inv.payments.reduce((s, p) => s + Number(p.amount), 0);
+      return {
+        appointmentId: inv.appointmentId ?? null,
+        invoiceId: inv.id,
+        invoiceNo: inv.invoiceNo,
+        invoiceStatus: inv.status as unknown as InvoiceStatus,
+        sessionAmount: Number(inv.amount),
+        paidAmount: paid,
+        balanceDue: Math.max(0, Number(inv.amount) - paid),
+        sessionDate: inv.appointment?.startsAt?.toISOString() ?? inv.issuedOn.toISOString(),
+        therapistName: inv.appointment?.therapist?.user?.name ?? '—',
+        departmentName: inv.appointment?.therapist?.department?.name ?? '—',
+      };
+    });
+
+    return {
+      summary: {
+        totalBilled,
+        totalPaid,
+        balanceDue,
+      },
+      data,
+    };
+  }
+
+  /**
    * Adds or links a guardian to a client: POST /clients/:id/guardians
    * Supports multiple children per parent.
    */
@@ -587,7 +682,19 @@ export class ClientService {
       const tabs: string[] = [];
       if (cg.canViewOverview) tabs.push('overview');
       if (cg.canViewAssessment) tabs.push('assessment');
-      if (cg.canViewPaymentPlan) tabs.push('payment_plan');
+      if (cg.canViewPaymentPlan) {
+        tabs.push('payment_plan');
+        const paymentsPerm = await this.accessService.resolvePermission(
+          userId,
+          roleId,
+          roleKey,
+          AppModule.PROFILE_PAYMENTS,
+          PermissionAction.VIEW,
+        );
+        if (paymentsPerm.allowed) {
+          tabs.push('payments');
+        }
+      }
       if (cg.canViewReports) tabs.push('reports');
       return tabs;
     }

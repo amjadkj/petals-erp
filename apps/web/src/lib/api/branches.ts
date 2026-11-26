@@ -18,6 +18,7 @@ export interface UserBranchAssignmentDto extends UserSummary {
 }
 
 export interface BranchWithStatsDto extends BranchDto {
+  assessmentFee?: number | null;
   userCount?: number;
   clientCount?: number;
   roomsCount?: number;
@@ -48,6 +49,16 @@ export const branchesApi = {
       {
         method: 'PATCH',
         body: JSON.stringify(dto),
+      },
+      { skipBranchId: true },
+    ),
+
+  updateAssessmentFee: (id: string, assessmentFee: number) =>
+    fetcher<ApiResponse<BranchWithStatsDto>>(
+      `/branches/${id}/assessment-fee`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ assessmentFee }),
       },
       { skipBranchId: true },
     ),

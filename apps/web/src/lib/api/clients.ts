@@ -1,5 +1,14 @@
 import { fetcher } from './fetcher';
-import type { ApiResponse, ClientDto } from '@petals/types';
+import type { ApiResponse, ClientDto, InvoiceStatus, SessionPaymentDto } from '@petals/types';
+
+export interface ClientPaymentsResponse {
+  summary: {
+    totalBilled: number;
+    totalPaid: number;
+    balanceDue: number;
+  };
+  data: SessionPaymentDto[];
+}
 
 export interface ClientProfileHeader extends ClientDto {
   allowedTabs: string[];
@@ -247,4 +256,15 @@ export const clientsApi = {
 
   getClientProgress: (id: string) =>
     fetcher<ApiResponse<unknown[]>>(`/clients/${id}/goals`),
+
+  getClientPayments: (
+    id: string,
+    params?: { from?: string; to?: string; status?: InvoiceStatus },
+  ) => {
+    const entries = Object.entries(params || {}).filter(([, v]) => Boolean(v)) as Array<
+      [string, string]
+    >;
+    const qs = entries.length ? '?' + new URLSearchParams(entries).toString() : '';
+    return fetcher<ApiResponse<ClientPaymentsResponse>>(`/clients/${id}/payments${qs}`);
+  },
 };

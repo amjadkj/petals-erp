@@ -1,4 +1,5 @@
-import { IsBoolean, IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsBoolean, IsNotEmpty, IsNumber, IsOptional, IsString, Min } from 'class-validator';
 
 export class CreateBranchDto {
   @IsString()
@@ -24,6 +25,12 @@ export class CreateBranchDto {
   @IsString()
   @IsOptional()
   timezone?: string;
+
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @IsOptional()
+  assessmentFee?: number;
 
   @IsBoolean()
   @IsOptional()

@@ -65,6 +65,14 @@ const SessionsTab = dynamic(
   },
 );
 
+const PaymentsTab = dynamic(
+  () => import('./tabs/PaymentsTab').then((m) => m.PaymentsTab),
+  {
+    loading: () => <div className="h-48 bg-white rounded-card animate-pulse" />,
+    ssr: false,
+  },
+);
+
 const EditClientModal = dynamic(
   () => import('./EditClientModal').then((m) => m.EditClientModal),
   { ssr: false },
@@ -154,13 +162,29 @@ export function ClientProfileView() {
     branches?.find((b) => b.id === clientResponse?.branchId)?.name ||
     'Clinic Facility';
 
-  // Determine allowed tabs
+  // Determine allowed tabs from backend header response (respects RoleAccess & Parent flags)
   const allowedTabIds: ProfileTabId[] = React.useMemo(() => {
+    const backendTabs = clientResponse?.allowedTabs;
+    if (backendTabs && backendTabs.length > 0) {
+      const map: Record<string, ProfileTabId> = {
+        overview: 'overview',
+        assessment: 'assessments',
+        payment_plan: 'treatment-plans',
+        payments: 'payments',
+        progress: 'progress',
+        reports: 'reports',
+        documents: 'documents',
+        sessions: 'sessions',
+      };
+      return backendTabs
+        .map((t) => map[t])
+        .filter((t): t is ProfileTabId => Boolean(t));
+    }
     if (role === RoleKey.PARENT) {
-      return ['overview', 'treatment-plans', 'assessments', 'reports'];
+      return ['overview', 'treatment-plans', 'payments', 'assessments', 'reports'];
     }
     return ALL_PROFILE_TABS.map((t) => t.id);
-  }, [role]);
+  }, [clientResponse?.allowedTabs, role]);
 
   const visibleTabs = ALL_PROFILE_TABS.filter((t) => allowedTabIds.includes(t.id));
 
@@ -285,6 +309,10 @@ export function ClientProfileView() {
 
         {activeTab === 'sessions' && (
           <SessionsTab clientId={clientId} />
+        )}
+
+        {activeTab === 'payments' && (
+          <PaymentsTab clientId={clientId} />
         )}
       </div>
 
