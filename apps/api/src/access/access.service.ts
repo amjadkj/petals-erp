@@ -247,6 +247,36 @@ export class AccessService {
     }
 
     const finalMap = result as ResolvedPermissionsMap;
+
+    // For non-Directors, if a sub-module has no explicit RoleModule row in DB yet
+    // and no explicit role permissions or overrides, inherit from its parent module.
+    if (roleKey !== RoleKey.DIRECTOR) {
+      for (const mod of Object.values(AppModule)) {
+        if (!modulesMap.has(mod)) {
+          const parentMod = this.getParentModule(mod);
+          if (parentMod && modulesMap.has(parentMod)) {
+            const hasSubOverrides = Object.values(PermissionAction).some((act) =>
+              overridesMap.has(`${mod}:${act}`),
+            );
+            const hasSubRolePerms = Object.values(PermissionAction).some((act) =>
+              rolePermsMap.has(`${mod}:${act}`),
+            );
+            if (!hasSubOverrides && !hasSubRolePerms) {
+              const parentResolved = finalMap[parentMod];
+              if (parentResolved) {
+                finalMap[mod] = {
+                  enabled: parentResolved.enabled,
+                  actions: { ...parentResolved.actions },
+                  overriddenActions: [],
+                  scope: parentResolved.scope,
+                };
+              }
+            }
+          }
+        }
+      }
+    }
+
     // Cache for 10 minutes (invalidated on any permission/role update)
     await this.cache.set(cacheKey, finalMap, 600);
     return finalMap;
@@ -573,6 +603,8 @@ export class AccessService {
       case AppModule.FINANCIAL_EXPENSES:
       case AppModule.FINANCIAL_TRACKING:
         return AppModule.FINANCIAL;
+      case AppModule.PROFILE_PAYMENTS:
+        return AppModule.PROFILE_PAYMENT_PLAN;
       case AppModule.HRMS_ATTENDANCE:
       case AppModule.HRMS_LEAVE:
       case AppModule.HRMS_HOLIDAYS:

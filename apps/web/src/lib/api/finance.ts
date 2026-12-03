@@ -5,6 +5,7 @@ import type {
   ClientStatus,
   InvoiceDto,
   PaymentDto,
+  PaymentMethod,
 } from '@petals/types';
 
 export interface ClientWisePaymentsResponse {
@@ -34,7 +35,10 @@ export const financeApi = {
       body: JSON.stringify(dto),
     }),
 
-  recordPayment: (invoiceId: string, dto: Partial<PaymentDto>) =>
+  recordPayment: (
+    invoiceId: string,
+    dto: { amount: number; method: PaymentMethod | string; receiptNo?: string; paidAt?: string },
+  ) =>
     fetcher<ApiResponse<PaymentDto>>(`/finance/invoices/${invoiceId}/payments`, {
       method: 'POST',
       body: JSON.stringify(dto),
@@ -50,20 +54,24 @@ export const financeApi = {
     return fetcher<ApiResponse<unknown>>(`/finance/monthly-tracking?${qs}`, {}, { skipBranchId: !!branchId });
   },
 
-  getClientWisePayments: (params?: {
+  getClientWisePayments: async (params?: {
     branchId?: string;
     search?: string;
     status?: ClientStatus;
-  }) => {
+  }): Promise<ApiResponse<ClientWisePaymentsResponse>> => {
     const entries = Object.entries(params || {}).filter(([, v]) => Boolean(v)) as Array<
       [string, string]
     >;
     const qs = entries.length ? '?' + new URLSearchParams(entries).toString() : '';
-    return fetcher<ApiResponse<ClientWisePaymentsResponse>>(
+    const res = await fetcher<any>(
       `/finance/client-payments${qs}`,
       {},
       { skipBranchId: !!params?.branchId },
     );
+    if (res && !res.data?.summary && res.summary && Array.isArray(res.data)) {
+      return { data: res };
+    }
+    return res;
   },
 
   getExpenses: (params?: Record<string, string>) => {

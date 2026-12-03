@@ -5,8 +5,13 @@ export interface PaymentRow {
   clientName: string;
   clientId?: string;
   invoiceId?: string;
+  invoiceNo?: string;
   date: string;
+  sessionDate?: string;
+  therapistName?: string;
   amount: number;
+  paidAmount?: number;
+  balanceDue?: number;
   method?: PaymentMethod | string;
   status: InvoiceStatus | string;
   receiptNumber?: string;

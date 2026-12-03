@@ -125,7 +125,7 @@ export function ExpensesTab({ initialExpenses }: ExpensesTabProps) {
           className="flex items-center gap-2"
         >
           <PlusCircle className="w-4 h-4" />
-          <span>+ Add expense</span>
+          <span>Add expense</span>
         </Button>
       </div>
 

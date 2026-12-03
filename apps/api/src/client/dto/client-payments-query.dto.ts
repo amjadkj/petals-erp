@@ -1,8 +1,13 @@
-import { IsDateString, IsEnum, IsOptional } from 'class-validator';
+import { IsDateString, IsEnum, IsOptional, IsUUID } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { InvoiceStatus } from '@petals/types';
 
 export class ClientPaymentsQueryDto {
+  @ApiPropertyOptional({ description: 'Optional branch context ID' })
+  @IsOptional()
+  @IsUUID()
+  branchId?: string;
+
   @ApiPropertyOptional({ description: 'Filter from date (ISO date string)' })
   @IsOptional()
   @IsDateString()

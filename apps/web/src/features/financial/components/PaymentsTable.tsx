@@ -6,9 +6,12 @@ import { StatusChip } from '@/components/ui/StatusChip';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { useToast } from '@/components/ui/Toast';
+import { Button } from '@/components/ui/Button';
+import { ApprovePaymentModal, type ApprovePaymentTarget } from '@/components/finance/ApprovePaymentModal';
+import { usePermissions } from '@/lib/permissions/usePermissions';
 import { formatINR, formatDateSafe } from '@/lib/formatters';
-import { InvoiceStatus, PaymentMethod } from '@petals/types';
-import { Search, FileDown, BellRing, Filter } from 'lucide-react';
+import { AppModule, InvoiceStatus, PaymentMethod, PermissionAction } from '@petals/types';
+import { Search, FileDown, BellRing, Filter, CheckCircle2 } from 'lucide-react';
 import type { PaymentRow } from '../types';
 
 interface PaymentsTableProps {
@@ -25,11 +28,14 @@ export function PaymentsTable({
   onDownloadReceipt,
 }: PaymentsTableProps) {
   const { showToast } = useToast();
+  const { can } = usePermissions();
+  const canApprovePayment = can(AppModule.FINANCIAL_PAYMENTS, PermissionAction.CREATE);
   const [activeTab, setActiveTab] = useState<'ALL' | 'PENDING' | 'ADVANCE'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [methodFilter, setMethodFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [page, setPage] = useState(1);
+  const [approvalTarget, setApprovalTarget] = useState<ApprovePaymentTarget | null>(null);
   const pageSize = 10;
 
   const filteredData = useMemo(() => {
@@ -85,6 +91,9 @@ export function PaymentsTable({
       render: (row) => (
         <div>
           <span className="font-semibold text-ink">{row.clientName}</span>
+          {row.therapistName && (
+            <span className="block text-[11px] text-gray-500">Therapist: {row.therapistName}</span>
+          )}
           {row.dueDate && row.status === InvoiceStatus.PENDING && (
             <span className="block text-[11px] text-danger">Due {formatDateSafe(row.dueDate)}</span>
           )}
@@ -93,10 +102,12 @@ export function PaymentsTable({
     },
     {
       key: 'date',
-      header: 'Date',
+      header: 'Session / Date',
       isSecondary: true,
       render: (row) => (
-        <span className="text-gray-600 text-sm">{formatDateSafe(row.date)}</span>
+        <span className="text-gray-600 text-sm">
+          {formatDateSafe(row.sessionDate || row.date, 'EEE, dd MMM yyyy')}
+        </span>
       ),
     },
     {
@@ -166,18 +177,42 @@ export function PaymentsTable({
           );
         }
         return (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleRemind(row);
-            }}
-            className="inline-flex items-center gap-1 text-xs text-warning hover:text-warning/80 font-medium p-1 hover:bg-warning-bg rounded"
-            title="Send reminder"
-          >
-            <BellRing className="w-3.5 h-3.5" />
-            <span>Remind</span>
-          </button>
+          <div className="flex items-center gap-2">
+            {canApprovePayment && row.invoiceId && (
+              <Button
+                type="button"
+                variant="teal"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setApprovalTarget({
+                    invoiceId: row.invoiceId!,
+                    invoiceNo: row.invoiceNo,
+                    clientName: row.clientName,
+                    therapistName: row.therapistName,
+                    sessionDate: row.sessionDate || row.date,
+                    totalAmount: row.amount,
+                    balanceDue: row.balanceDue ?? row.amount,
+                  });
+                }}
+                className="h-7 px-2 text-xs flex items-center gap-1 font-semibold"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Approve</span>
+              </Button>
+            )}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleRemind(row);
+              }}
+              className="inline-flex items-center gap-1 text-xs text-warning hover:text-warning/80 font-medium p-1 hover:bg-warning-bg rounded"
+              title="Send reminder"
+            >
+              <BellRing className="w-3.5 h-3.5" />
+              <span>Remind</span>
+            </button>
+          </div>
         );
       },
     },
@@ -276,6 +311,14 @@ export function PaymentsTable({
         onPageChange={setPage}
         isLoading={isLoading}
       />
+
+      {approvalTarget && (
+        <ApprovePaymentModal
+          isOpen={!!approvalTarget}
+          onClose={() => setApprovalTarget(null)}
+          target={approvalTarget}
+        />
+      )}
     </div>
   );
 }

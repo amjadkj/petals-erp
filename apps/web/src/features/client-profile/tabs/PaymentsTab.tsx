@@ -6,28 +6,39 @@ import { DataTable, Column } from '@/components/ui/DataTable';
 import { StatusChip } from '@/components/ui/StatusChip';
 import { Select } from '@/components/ui/Select';
 import { Input } from '@/components/ui/Input';
+import { Button } from '@/components/ui/Button';
+import { ApprovePaymentModal, type ApprovePaymentTarget } from '@/components/finance/ApprovePaymentModal';
+import { usePermissions } from '@/lib/permissions/usePermissions';
 import { clientsApi } from '@/lib/api/clients';
 import { formatINR, formatDateSafe } from '@/lib/formatters';
-import { InvoiceStatus, SessionPaymentDto } from '@petals/types';
+import { AppModule, InvoiceStatus, PermissionAction, SessionPaymentDto } from '@petals/types';
+import { CheckCircle2 } from 'lucide-react';
 
 interface PaymentsTabProps {
   clientId: string;
+  clientName?: string;
 }
 
-export function PaymentsTab({ clientId }: PaymentsTabProps) {
+export function PaymentsTab({ clientId, clientName }: PaymentsTabProps) {
+  const { can } = usePermissions();
+  const canApprovePayment = can(AppModule.FINANCIAL_PAYMENTS, PermissionAction.CREATE);
+
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  const [approvalTarget, setApprovalTarget] = useState<ApprovePaymentTarget | null>(null);
 
   const { data, isLoading } = useQuery({
     queryKey: ['client-payments', clientId, statusFilter, fromDate, toDate],
     queryFn: async () => {
-      const res = await clientsApi.getClientPayments(clientId, {
+      const res: any = await clientsApi.getClientPayments(clientId, {
         status: statusFilter !== 'ALL' ? (statusFilter as InvoiceStatus) : undefined,
         from: fromDate || undefined,
         to: toDate || undefined,
       });
-      return res?.data ?? { summary: { totalBilled: 0, totalPaid: 0, balanceDue: 0 }, data: [] };
+      const payload =
+        res?.summary && Array.isArray(res?.data) ? res : res?.data;
+      return payload ?? { summary: { totalBilled: 0, totalPaid: 0, balanceDue: 0 }, data: [] };
     },
     enabled: !!clientId,
   });
@@ -38,14 +49,23 @@ export function PaymentsTab({ clientId }: PaymentsTabProps) {
   const columns: Column<SessionPaymentDto>[] = [
     {
       key: 'sessionDate',
-      header: 'Session Date',
+      header: 'Appointment Day',
+      isTitle: true,
       render: (row) => (
-        <span className="text-xs font-medium text-ink">{formatDateSafe(row.sessionDate)}</span>
+        <div>
+          <span className="text-xs font-semibold text-ink block">
+            {formatDateSafe(row.sessionDate, 'EEE, dd MMM yyyy')}
+          </span>
+          <span className="text-[11px] text-gray-500">
+            {formatDateSafe(row.sessionDate, 'hh:mm a')}
+          </span>
+        </div>
       ),
     },
     {
       key: 'invoiceNo',
       header: 'Invoice No',
+      isSecondary: true,
       render: (row) => (
         <span className="text-xs font-mono text-gray-700">{row.invoiceNo}</span>
       ),
@@ -53,23 +73,30 @@ export function PaymentsTab({ clientId }: PaymentsTabProps) {
     {
       key: 'therapistName',
       header: 'Therapist',
-      render: (row) => <span className="text-xs text-gray-700">{row.therapistName}</span>,
-    },
-    {
-      key: 'departmentName',
-      header: 'Department',
-      render: (row) => <span className="text-xs text-gray-600">{row.departmentName}</span>,
-    },
-    {
-      key: 'sessionAmount',
-      header: 'Amount',
+      isSecondary: true,
       render: (row) => (
-        <span className="text-xs font-semibold text-ink">{formatINR(row.sessionAmount)}</span>
+        <div>
+          <span className="text-xs font-medium text-ink block">{row.therapistName}</span>
+          {row.departmentName && row.departmentName !== '—' && (
+            <span className="text-[11px] text-gray-500">{row.departmentName}</span>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: 'sessionRate',
+      header: 'Session Rate',
+      isSecondary: true,
+      render: (row) => (
+        <span className="text-xs font-semibold text-ink">
+          {formatINR(row.sessionRate ?? row.sessionAmount)}
+        </span>
       ),
     },
     {
       key: 'paidAmount',
       header: 'Paid',
+      isSecondary: true,
       render: (row) => (
         <span className="text-xs font-medium text-teal-700">{formatINR(row.paidAmount)}</span>
       ),
@@ -77,6 +104,7 @@ export function PaymentsTab({ clientId }: PaymentsTabProps) {
     {
       key: 'balanceDue',
       header: 'Pending',
+      isSecondary: true,
       render: (row) => (
         <span className="text-xs font-semibold text-amber-700">{formatINR(row.balanceDue)}</span>
       ),
@@ -84,8 +112,46 @@ export function PaymentsTab({ clientId }: PaymentsTabProps) {
     {
       key: 'invoiceStatus',
       header: 'Status',
+      isStatus: true,
       render: (row) => <StatusChip status={row.invoiceStatus} />,
     },
+    ...(canApprovePayment
+      ? [
+          {
+            key: 'actions',
+            header: 'Action',
+            render: (row: SessionPaymentDto) => {
+              if (row.invoiceStatus === InvoiceStatus.PENDING && row.balanceDue > 0) {
+                return (
+                  <Button
+                    type="button"
+                    variant="teal"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setApprovalTarget({
+                        invoiceId: row.invoiceId,
+                        invoiceNo: row.invoiceNo,
+                        clientName,
+                        therapistName: row.therapistName,
+                        sessionDate: row.sessionDate,
+                        totalAmount: row.sessionRate ?? row.sessionAmount,
+                        balanceDue: row.balanceDue,
+                      });
+                    }}
+                    className="h-7 px-2.5 text-xs flex items-center gap-1 font-semibold"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Approve</span>
+                  </Button>
+                );
+              }
+              return (
+                <span className="text-xs font-medium text-teal-700">Approved</span>
+              );
+            },
+          } as Column<SessionPaymentDto>,
+        ]
+      : []),
   ];
 
   return (
@@ -154,11 +220,19 @@ export function PaymentsTab({ clientId }: PaymentsTabProps) {
           isLoading={isLoading}
           emptyState={
             <div className="py-10 text-center text-xs text-gray-500">
-              No session invoices recorded for this client yet.
+              No session payments recorded for this client yet.
             </div>
           }
         />
       </div>
+
+      {approvalTarget && (
+        <ApprovePaymentModal
+          isOpen={!!approvalTarget}
+          onClose={() => setApprovalTarget(null)}
+          target={approvalTarget}
+        />
+      )}
     </div>
   );
 }

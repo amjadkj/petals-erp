@@ -5,7 +5,7 @@ import { PrismaService } from '../common/prisma';
 import { CacheService } from '../common/redis';
 import { FinanceService } from '../finance/finance.service';
 import { Prisma } from '@prisma/client';
-import { AppointmentStatus, AppointmentType, InvoiceStatus, PaymentMethod, RevenueCategory, RoleKey } from '@petals/types';
+import { AppointmentStatus, AppointmentType, InvoiceStatus, PaymentMethod, PlanStatus, RevenueCategory, RoleKey } from '@petals/types';
 
 describe('AppointmentService', () => {
   let service: AppointmentService;
@@ -23,9 +23,11 @@ describe('AppointmentService', () => {
       },
       schedule: {
         create: jest.fn(),
+        findUnique: jest.fn(),
       },
       treatmentPlan: {
         findUnique: jest.fn(),
+        findFirst: jest.fn(),
       },
       employee: {
         findUnique: jest.fn(),
@@ -45,6 +47,7 @@ describe('AppointmentService', () => {
       },
       branch: {
         findMany: jest.fn(),
+        findUnique: jest.fn(),
       },
       lead: {
         findUnique: jest.fn(),
@@ -52,7 +55,9 @@ describe('AppointmentService', () => {
       },
       invoice: {
         count: jest.fn(),
+        findFirst: jest.fn(),
         create: jest.fn(),
+        update: jest.fn(),
         delete: jest.fn(),
       },
     },
@@ -457,13 +462,13 @@ describe('AppointmentService', () => {
       expect(prisma.unscopedClient.invoice.create).not.toHaveBeenCalled();
     });
 
-    it('auto-reverses (deletes) unpaid PENDING invoice when reverting from ATTENDED', async () => {
+    it('deletes unpaid PENDING invoice when cancelling an appointment (SCHEDULED or ATTENDED)', async () => {
       prisma.unscopedClient.appointment.findUnique.mockResolvedValue({
         id: 'appt-1',
         branchId: 'b1',
         clientId: 'c1',
         type: AppointmentType.REGULAR,
-        status: AppointmentStatus.ATTENDED,
+        status: AppointmentStatus.SCHEDULED,
         startsAt: new Date('2026-03-20T10:00:00.000Z'),
         branch: { id: 'b1', code: 'KOC', assessmentFee: null },
         schedule: null,
@@ -471,12 +476,12 @@ describe('AppointmentService', () => {
       });
       prisma.unscopedClient.appointment.update.mockResolvedValue({
         id: 'appt-1',
-        status: AppointmentStatus.SCHEDULED,
+        status: AppointmentStatus.CANCELLED,
       });
 
-      await service.updateStatus(
+      await service.cancel(
         'appt-1',
-        { status: AppointmentStatus.SCHEDULED },
+        { reason: 'Parent requested cancellation' },
         'u-1',
         RoleKey.MANAGER,
       );
@@ -487,7 +492,7 @@ describe('AppointmentService', () => {
       expect(mockFinanceService.invalidateReportsCache).toHaveBeenCalled();
     });
 
-    it('throws ConflictException when reverting ATTENDED appointment that already has payments', async () => {
+    it('throws ConflictException when cancelling an appointment that already has payments', async () => {
       prisma.unscopedClient.appointment.findUnique.mockResolvedValue({
         id: 'appt-1',
         branchId: 'b1',
@@ -501,15 +506,139 @@ describe('AppointmentService', () => {
       });
 
       await expect(
-        service.updateStatus(
+        service.cancel(
           'appt-1',
-          { status: AppointmentStatus.SCHEDULED },
+          { reason: 'Cannot cancel paid' },
           'u-1',
           RoleKey.MANAGER,
         ),
       ).rejects.toThrow(ConflictException);
 
       expect(prisma.unscopedClient.invoice.delete).not.toHaveBeenCalled();
+    });
+
+    it('creates a PENDING invoice immediately on createAppointment using client active TreatmentPlan rate', async () => {
+      const startsAt = '2026-03-25T10:00:00.000Z';
+      const endsAt = '2026-03-25T10:45:00.000Z';
+      prisma.unscopedClient.appointment.findFirst.mockResolvedValue(null);
+      prisma.unscopedClient.appointment.create.mockResolvedValue({
+        id: 'appt-new-1',
+        branchId: 'b1',
+        clientId: 'c1',
+        therapistId: 't1',
+        startsAt: new Date(startsAt),
+        endsAt: new Date(endsAt),
+        status: AppointmentStatus.SCHEDULED,
+      });
+      prisma.unscopedClient.branch.findUnique.mockResolvedValue({
+        id: 'b1',
+        code: 'KOC',
+        assessmentFee: null,
+      });
+      prisma.unscopedClient.treatmentPlan.findFirst.mockResolvedValue({
+        id: 'plan-1',
+        feePerSession: new Prisma.Decimal(900),
+      });
+      prisma.unscopedClient.invoice.findFirst.mockResolvedValue(null);
+      prisma.unscopedClient.invoice.count.mockResolvedValue(2);
+      prisma.unscopedClient.invoice.create.mockResolvedValue({ id: 'inv-new-1' });
+
+      await service.createAppointment(
+        {
+          branchId: 'b1',
+          clientId: 'c1',
+          therapistId: 't1',
+          startsAt,
+          endsAt,
+        },
+        'u-dir',
+        RoleKey.DIRECTOR,
+      );
+
+      expect(prisma.unscopedClient.treatmentPlan.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { clientId: 'c1', therapistId: 't1', status: PlanStatus.ACTIVE },
+        }),
+      );
+      expect(prisma.unscopedClient.invoice.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          branchId: 'b1',
+          clientId: 'c1',
+          planId: 'plan-1',
+          appointmentId: 'appt-new-1',
+          revenueCategory: RevenueCategory.CLINICAL_THERAPY,
+          amount: new Prisma.Decimal(900),
+          status: InvoiceStatus.PENDING,
+        }),
+      });
+      expect(mockFinanceService.invalidateReportsCache).toHaveBeenCalled();
+    });
+
+    it('schedules createAppointment without invoice when client has no active TreatmentPlan', async () => {
+      prisma.unscopedClient.appointment.findFirst.mockResolvedValue(null);
+      prisma.unscopedClient.appointment.create.mockResolvedValue({
+        id: 'appt-no-plan',
+        branchId: 'b1',
+        clientId: 'c1',
+        therapistId: 't1',
+        startsAt: new Date('2026-03-26T10:00:00.000Z'),
+        endsAt: new Date('2026-03-26T10:45:00.000Z'),
+        status: AppointmentStatus.SCHEDULED,
+      });
+      prisma.unscopedClient.branch.findUnique.mockResolvedValue({
+        id: 'b1',
+        code: 'KOC',
+        assessmentFee: null,
+      });
+      prisma.unscopedClient.treatmentPlan.findFirst.mockResolvedValue(null);
+
+      const res = await service.createAppointment(
+        {
+          branchId: 'b1',
+          clientId: 'c1',
+          therapistId: 't1',
+          startsAt: '2026-03-26T10:00:00.000Z',
+          endsAt: '2026-03-26T10:45:00.000Z',
+        },
+        'u-dir',
+        RoleKey.DIRECTOR,
+      );
+
+      expect(res.id).toBe('appt-no-plan');
+      expect(prisma.unscopedClient.invoice.create).not.toHaveBeenCalled();
+    });
+
+    it('updates unpaid PENDING invoice date on reschedule', async () => {
+      prisma.unscopedClient.appointment.findUnique.mockResolvedValue({
+        id: 'appt-1',
+        branchId: 'b1',
+        therapistId: 't1',
+        clientId: 'c1',
+        startsAt: new Date('2026-03-10T10:00:00Z'),
+        endsAt: new Date('2026-03-10T10:45:00Z'),
+        invoice: { id: 'inv-1', payments: [] },
+      });
+      prisma.unscopedClient.appointment.findFirst.mockResolvedValue(null);
+      prisma.unscopedClient.appointment.update.mockResolvedValue({
+        id: 'appt-1',
+        startsAt: new Date('2026-03-14T11:00:00Z'),
+        endsAt: new Date('2026-03-14T11:45:00Z'),
+      });
+
+      await service.reschedule(
+        'appt-1',
+        { startsAt: '2026-03-14T11:00:00Z', endsAt: '2026-03-14T11:45:00Z' },
+        'u-dir',
+        RoleKey.DIRECTOR,
+      );
+
+      expect(prisma.unscopedClient.invoice.update).toHaveBeenCalledWith({
+        where: { id: 'inv-1' },
+        data: {
+          issuedOn: new Date('2026-03-14T11:00:00Z'),
+          dueOn: new Date('2026-03-14T11:00:00Z'),
+        },
+      });
     });
 
     it('confirmPayment delegates to FinanceService.recordPayment', async () => {

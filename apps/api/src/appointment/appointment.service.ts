@@ -14,6 +14,7 @@ import {
   LeadStage,
   LeaveStatus,
   InvoiceStatus,
+  PlanStatus,
   RevenueCategory,
 } from '@petals/types';
 import { PrismaService } from '../common/prisma';
@@ -411,51 +412,89 @@ export class AppointmentService {
     // Conflict detection
     await this.checkConflicts(dto.therapistId, dto.clientId, startsAt, endsAt);
 
-    const appt = await this.prisma.unscopedClient.appointment.create({
-      data: {
-        branchId: dto.branchId,
-        clientId: dto.clientId,
-        leadId: dto.leadId,
-        type: dto.type ?? (dto.leadId ? AppointmentType.ASSESSMENT : AppointmentType.REGULAR),
-        therapistId: dto.therapistId,
-        startsAt,
-        endsAt,
-        scheduleId: dto.scheduleId,
-        status: AppointmentStatus.SCHEDULED,
-      },
-      include: {
-        client: { select: { id: true, name: true } },
-        lead: { select: { id: true, name: true } },
-        therapist: {
-          select: {
-            id: true,
-            user: { select: { name: true } },
-            department: { select: { code: true } },
+    const effectiveType =
+      dto.type ?? (dto.leadId ? AppointmentType.ASSESSMENT : AppointmentType.REGULAR);
+
+    let cacheInvalidated = false;
+
+    const appt = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.appointment.create({
+        data: {
+          branchId: dto.branchId,
+          clientId: dto.clientId,
+          leadId: dto.leadId,
+          type: effectiveType,
+          therapistId: dto.therapistId,
+          startsAt,
+          endsAt,
+          scheduleId: dto.scheduleId,
+          status: AppointmentStatus.SCHEDULED,
+        },
+        include: {
+          client: { select: { id: true, name: true } },
+          lead: { select: { id: true, name: true } },
+          therapist: {
+            select: {
+              id: true,
+              user: { select: { name: true } },
+              department: { select: { code: true } },
+            },
           },
         },
-      },
+      });
+
+      // Automatically create PENDING invoice on scheduling when client & session rate exist
+      if (dto.clientId) {
+        const billing = await this.resolveSessionBilling(tx, {
+          branchId: dto.branchId,
+          clientId: dto.clientId,
+          type: effectiveType,
+          therapistId: dto.therapistId,
+          scheduleId: dto.scheduleId,
+        });
+
+        if (billing) {
+          await this.createPendingInvoiceForAppointment(tx, {
+            branchId: dto.branchId,
+            branchCode: billing.branchCode,
+            clientId: dto.clientId,
+            planId: billing.planId,
+            appointmentId: created.id,
+            revenueCategory: billing.revenueCategory,
+            amount: billing.amount,
+            sessionDate: startsAt,
+          });
+          cacheInvalidated = true;
+        }
+      }
+
+      // If booked for a lead or marked as assessment with leadId, automatically transition lead stage
+      if (dto.leadId) {
+        const lead = await tx.lead.findUnique({
+          where: { id: dto.leadId },
+        });
+        if (lead) {
+          const dateFormatted = startsAt.toISOString().slice(0, 10);
+          const timeFormatted = startsAt.toTimeString().slice(0, 5);
+          const noteEntry = `[Assessment Scheduled] Assessment booked with ${created.therapist?.user?.name || 'therapist'} for ${dateFormatted} at ${timeFormatted}`;
+          const updatedNotes = lead.notes ? `${lead.notes}\n${noteEntry}` : noteEntry;
+
+          await tx.lead.update({
+            where: { id: dto.leadId },
+            data: {
+              stage: LeadStage.ASSESSMENT_SCHEDULED,
+              nextFollowUp: startsAt,
+              notes: updatedNotes,
+            },
+          });
+        }
+      }
+
+      return created;
     });
 
-    // If booked for a lead or marked as assessment with leadId, automatically transition lead stage
-    if (dto.leadId) {
-      const lead = await this.prisma.unscopedClient.lead.findUnique({
-        where: { id: dto.leadId },
-      });
-      if (lead) {
-        const dateFormatted = startsAt.toISOString().slice(0, 10);
-        const timeFormatted = startsAt.toTimeString().slice(0, 5);
-        const noteEntry = `[Assessment Scheduled] Assessment booked with ${appt.therapist?.user?.name || 'therapist'} for ${dateFormatted} at ${timeFormatted}`;
-        const updatedNotes = lead.notes ? `${lead.notes}\n${noteEntry}` : noteEntry;
-
-        await this.prisma.unscopedClient.lead.update({
-          where: { id: dto.leadId },
-          data: {
-            stage: LeadStage.ASSESSMENT_SCHEDULED,
-            nextFollowUp: startsAt,
-            notes: updatedNotes,
-          },
-        });
-      }
+    if (cacheInvalidated) {
+      await this.financeService.invalidateReportsCache();
     }
 
     // Invalidate daily schedule cache
@@ -467,7 +506,15 @@ export class AppointmentService {
   async createSchedule(dto: CreateScheduleDto, _userId: string, _roleKey: RoleKey) {
     const plan = await this.prisma.unscopedClient.treatmentPlan.findUnique({
       where: { id: dto.planId },
-      include: { client: { select: { id: true, branchId: true } } },
+      include: {
+        client: {
+          select: {
+            id: true,
+            branchId: true,
+            branch: { select: { id: true, code: true, assessmentFee: true } },
+          },
+        },
+      },
     });
 
     if (!plan) {
@@ -502,20 +549,52 @@ export class AppointmentService {
     );
 
     const createdAppointments = [];
+    let cacheInvalidated = false;
+
     for (const slot of slots) {
       try {
         await this.checkConflicts(plan.therapistId, plan.clientId, slot.startsAt, slot.endsAt);
-        const appt = await this.prisma.unscopedClient.appointment.create({
-          data: {
+
+        const appt = await this.prisma.$transaction(async (tx) => {
+          const created = await tx.appointment.create({
+            data: {
+              branchId: plan.client.branchId,
+              clientId: plan.clientId,
+              therapistId: plan.therapistId,
+              scheduleId: schedule.id,
+              startsAt: slot.startsAt,
+              endsAt: slot.endsAt,
+              status: AppointmentStatus.SCHEDULED,
+            },
+          });
+
+          const billing = await this.resolveSessionBilling(tx, {
             branchId: plan.client.branchId,
             clientId: plan.clientId,
+            type: AppointmentType.REGULAR,
             therapistId: plan.therapistId,
             scheduleId: schedule.id,
-            startsAt: slot.startsAt,
-            endsAt: slot.endsAt,
-            status: AppointmentStatus.SCHEDULED,
-          },
+            existingBranch: plan.client.branch ?? undefined,
+            existingPlan: plan,
+          });
+
+          if (billing) {
+            await this.createPendingInvoiceForAppointment(tx, {
+              branchId: plan.client.branchId,
+              branchCode: billing.branchCode,
+              clientId: plan.clientId,
+              planId: billing.planId,
+              appointmentId: created.id,
+              revenueCategory: billing.revenueCategory,
+              amount: billing.amount,
+              sessionDate: slot.startsAt,
+            });
+            cacheInvalidated = true;
+          }
+
+          return created;
         });
+
         createdAppointments.push(appt);
 
         // Invalidate daily schedule cache
@@ -524,6 +603,10 @@ export class AppointmentService {
         // Log conflict or skip slot during rolling window recurrence generation
         this.logger.debug(`Slot conflict skipped during schedule generation: ${(err as Error).message}`);
       }
+    }
+
+    if (cacheInvalidated) {
+      await this.financeService.invalidateReportsCache();
     }
 
     return {
@@ -536,6 +619,9 @@ export class AppointmentService {
   async reschedule(id: string, dto: RescheduleAppointmentDto, _userId: string, _roleKey: RoleKey) {
     const existing = await this.prisma.unscopedClient.appointment.findUnique({
       where: { id },
+      include: {
+        invoice: { include: { payments: { select: { id: true } } } },
+      },
     });
 
     if (!existing) {
@@ -555,15 +641,35 @@ export class AppointmentService {
     );
 
     const oldStartsAt = existing.startsAt;
+    let cacheInvalidated = false;
 
-    const updated = await this.prisma.unscopedClient.appointment.update({
-      where: { id },
-      data: {
-        startsAt: newStartsAt,
-        endsAt: newEndsAt,
-        status: AppointmentStatus.SCHEDULED,
-      },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const res = await tx.appointment.update({
+        where: { id },
+        data: {
+          startsAt: newStartsAt,
+          endsAt: newEndsAt,
+          status: AppointmentStatus.SCHEDULED,
+        },
+      });
+
+      if (existing.invoice && (existing.invoice.payments?.length ?? 0) === 0 && tx.invoice?.update) {
+        await tx.invoice.update({
+          where: { id: existing.invoice.id },
+          data: {
+            issuedOn: newStartsAt,
+            dueOn: newStartsAt,
+          },
+        });
+        cacheInvalidated = true;
+      }
+
+      return res;
     });
+
+    if (cacheInvalidated) {
+      await this.financeService.invalidateReportsCache();
+    }
 
     // Invalidate daily cache for BOTH old and new dates
     await this.invalidateDailyCache(existing.branchId, oldStartsAt);
@@ -587,7 +693,7 @@ export class AppointmentService {
     let cacheInvalidated = false;
 
     const updated = await this.prisma.$transaction(async (tx) => {
-      if (existing.status === AppointmentStatus.ATTENDED && existing.invoice) {
+      if (existing.invoice) {
         if (existing.invoice.payments.length > 0) {
           throw new ConflictException(
             'Cannot cancel appointment because payments have already been recorded against its invoice',
@@ -642,15 +748,11 @@ export class AppointmentService {
     let cacheInvalidated = false;
 
     const updated = await this.prisma.$transaction(async (tx) => {
-      // 1. Auto-reversal if moving away from ATTENDED
-      if (
-        existing.status === AppointmentStatus.ATTENDED &&
-        dto.status !== AppointmentStatus.ATTENDED &&
-        existing.invoice
-      ) {
+      // 1. Delete unpaid invoice only when transitioning to CANCELLED
+      if (dto.status === AppointmentStatus.CANCELLED && existing.invoice) {
         if (existing.invoice.payments.length > 0) {
           throw new ConflictException(
-            'Cannot revert appointment status because payments have already been recorded against its invoice',
+            'Cannot cancel appointment because payments have already been recorded against its invoice',
           );
         }
         await tx.invoice.delete({ where: { id: existing.invoice.id } });
@@ -667,46 +769,32 @@ export class AppointmentService {
         },
       });
 
-      // 3. Auto-create invoice on ATTENDED (skip if invoice already exists for this appointmentId)
+      // 3. Fallback auto-create invoice on ATTENDED if none existed from scheduling time
       if (
         dto.status === AppointmentStatus.ATTENDED &&
         !existing.invoice &&
         existing.clientId
       ) {
-        let amount: Prisma.Decimal | null = null;
-        let revenueCategory: RevenueCategory | null = null;
-        let planId: string | null = null;
+        const billing = await this.resolveSessionBilling(tx, {
+          branchId: existing.branchId,
+          clientId: existing.clientId,
+          type: existing.type,
+          therapistId: existing.therapistId,
+          scheduleId: existing.scheduleId ?? undefined,
+          existingBranch: existing.branch ?? undefined,
+          existingPlan: existing.schedule?.plan ?? undefined,
+        });
 
-        if (existing.type === AppointmentType.ASSESSMENT) {
-          if (existing.branch?.assessmentFee && Number(existing.branch.assessmentFee) > 0) {
-            amount = existing.branch.assessmentFee;
-            revenueCategory = RevenueCategory.ASSESSMENT_FEE;
-          }
-        } else if (existing.schedule?.plan) {
-          amount = existing.schedule.plan.feePerSession;
-          revenueCategory = RevenueCategory.CLINICAL_THERAPY;
-          planId = existing.schedule.plan.id;
-        }
-
-        if (amount && revenueCategory) {
-          const sessionDate = existing.startsAt;
-          const year = sessionDate.getUTCFullYear();
-          const count = await tx.invoice.count({ where: { branchId: existing.branchId } });
-          const invoiceNo = `INV-${existing.branch.code}-${year}-${String(count + 1).padStart(4, '0')}`;
-
-          await tx.invoice.create({
-            data: {
-              branchId: existing.branchId,
-              clientId: existing.clientId,
-              planId,
-              appointmentId: id,
-              invoiceNo,
-              revenueCategory,
-              amount,
-              issuedOn: sessionDate,
-              dueOn: sessionDate,
-              status: InvoiceStatus.PENDING,
-            },
+        if (billing) {
+          await this.createPendingInvoiceForAppointment(tx, {
+            branchId: existing.branchId,
+            branchCode: billing.branchCode,
+            clientId: existing.clientId,
+            planId: billing.planId,
+            appointmentId: id,
+            revenueCategory: billing.revenueCategory,
+            amount: billing.amount,
+            sessionDate: existing.startsAt,
           });
           cacheInvalidated = true;
         }
@@ -804,7 +892,7 @@ export class AppointmentService {
 
     if (!appt.invoice) {
       throw new BadRequestException(
-        'No invoice exists for this appointment. Mark the appointment as ATTENDED first.',
+        'No invoice exists for this appointment. Link a treatment plan or create an invoice first.',
       );
     }
 
@@ -881,6 +969,146 @@ export class AppointmentService {
   // ─────────────────────────────────────────────────────────────
   // HELPERS
   // ─────────────────────────────────────────────────────────────
+
+  private async resolveSessionBilling(
+    tx: any,
+    params: {
+      branchId: string;
+      clientId?: string | null;
+      type?: AppointmentType | string;
+      therapistId: string;
+      scheduleId?: string | null;
+      existingBranch?: { id: string; code: string; assessmentFee?: Prisma.Decimal | null };
+      existingPlan?: { id: string; feePerSession: Prisma.Decimal };
+    },
+  ): Promise<{
+    branchCode: string;
+    amount: Prisma.Decimal;
+    revenueCategory: RevenueCategory;
+    planId: string | null;
+  } | null> {
+    if (!params.clientId) {
+      return null;
+    }
+
+    const branch =
+      params.existingBranch ??
+      (tx.branch?.findUnique
+        ? await tx.branch.findUnique({
+            where: { id: params.branchId },
+            select: { id: true, code: true, assessmentFee: true },
+          })
+        : null);
+
+    if (!branch) {
+      return null;
+    }
+
+    if (params.type === AppointmentType.ASSESSMENT) {
+      if (branch.assessmentFee && Number(branch.assessmentFee) > 0) {
+        return {
+          branchCode: branch.code,
+          amount: branch.assessmentFee,
+          revenueCategory: RevenueCategory.ASSESSMENT_FEE,
+          planId: null,
+        };
+      }
+      return null;
+    }
+
+    let plan = params.existingPlan ?? null;
+
+    if (!plan && params.scheduleId && tx.schedule?.findUnique) {
+      const sched = await tx.schedule.findUnique({
+        where: { id: params.scheduleId },
+        include: { plan: { select: { id: true, feePerSession: true } } },
+      });
+      plan = sched?.plan ?? null;
+    }
+
+    if (!plan && tx.treatmentPlan?.findFirst) {
+      // Prioritize active TreatmentPlan matching both client and therapist, then fallback to latest active plan for client
+      plan = await tx.treatmentPlan.findFirst({
+        where: {
+          clientId: params.clientId,
+          therapistId: params.therapistId,
+          status: PlanStatus.ACTIVE,
+        },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true, feePerSession: true },
+      });
+
+      if (!plan) {
+        plan = await tx.treatmentPlan.findFirst({
+          where: {
+            clientId: params.clientId,
+            status: PlanStatus.ACTIVE,
+          },
+          orderBy: { createdAt: 'desc' },
+          select: { id: true, feePerSession: true },
+        });
+      }
+    }
+
+    if (!plan || plan.feePerSession == null || Number(plan.feePerSession) <= 0) {
+      return null;
+    }
+
+    return {
+      branchCode: branch.code,
+      amount: plan.feePerSession,
+      revenueCategory: RevenueCategory.CLINICAL_THERAPY,
+      planId: plan.id,
+    };
+  }
+
+  private async createPendingInvoiceForAppointment(
+    tx: any,
+    params: {
+      branchId: string;
+      branchCode: string;
+      clientId: string;
+      planId: string | null;
+      appointmentId: string;
+      revenueCategory: RevenueCategory;
+      amount: Prisma.Decimal;
+      sessionDate: Date;
+    },
+  ) {
+    const year = params.sessionDate.getUTCFullYear();
+    const lastInv = tx.invoice.findFirst
+      ? await tx.invoice.findFirst({
+          where: {
+            branchId: params.branchId,
+            invoiceNo: { startsWith: `INV-${params.branchCode}-${year}-` },
+          },
+          orderBy: { invoiceNo: 'desc' },
+          select: { invoiceNo: true },
+        })
+      : null;
+
+    const count = await tx.invoice.count({ where: { branchId: params.branchId } });
+    const lastSeq = lastInv?.invoiceNo
+      ? parseInt(lastInv.invoiceNo.split('-').pop() || '0', 10) || 0
+      : 0;
+    const nextSeq = Math.max(count, lastSeq) + 1;
+    const invoiceNo = `INV-${params.branchCode}-${year}-${String(nextSeq).padStart(4, '0')}`;
+
+    return tx.invoice.create({
+      data: {
+        branchId: params.branchId,
+        clientId: params.clientId,
+        planId: params.planId,
+        appointmentId: params.appointmentId,
+        invoiceNo,
+        revenueCategory: params.revenueCategory,
+        amount: params.amount,
+        issuedOn: params.sessionDate,
+        dueOn: params.sessionDate,
+        status: InvoiceStatus.PENDING,
+      },
+    });
+  }
 
   private async getEmployeeForUser(userId: string) {
     return this.prisma.unscopedClient.employee.findUnique({

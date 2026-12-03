@@ -257,14 +257,18 @@ export const clientsApi = {
   getClientProgress: (id: string) =>
     fetcher<ApiResponse<unknown[]>>(`/clients/${id}/goals`),
 
-  getClientPayments: (
+  getClientPayments: async (
     id: string,
     params?: { from?: string; to?: string; status?: InvoiceStatus },
-  ) => {
+  ): Promise<ApiResponse<ClientPaymentsResponse>> => {
     const entries = Object.entries(params || {}).filter(([, v]) => Boolean(v)) as Array<
       [string, string]
     >;
     const qs = entries.length ? '?' + new URLSearchParams(entries).toString() : '';
-    return fetcher<ApiResponse<ClientPaymentsResponse>>(`/clients/${id}/payments${qs}`);
+    const res = await fetcher<any>(`/clients/${id}/payments${qs}`, {}, { skipBranchId: true });
+    if (res && !res.data?.summary && res.summary && Array.isArray(res.data)) {
+      return { data: res };
+    }
+    return res;
   },
 };

@@ -303,10 +303,18 @@ describe('ClientService', () => {
           status: 'PAID',
           amount: 500,
           issuedOn: new Date('2026-03-01T10:00:00Z'),
+          planId: 'plan-1',
+          plan: {
+            id: 'plan-1',
+            feePerSession: 600,
+            therapist: { user: { name: 'Dr. Neha' } },
+            department: { name: 'OT' },
+          },
           payments: [{ amount: 500 }],
           appointment: {
             id: 'appt-1',
             startsAt: new Date('2026-03-01T10:00:00Z'),
+            status: AppointmentStatus.ATTENDED,
             therapist: { user: { name: 'Dr. Neha' }, department: { name: 'OT' } },
           },
         },
@@ -317,10 +325,18 @@ describe('ClientService', () => {
           status: 'PENDING',
           amount: 500,
           issuedOn: new Date('2026-03-08T10:00:00Z'),
+          planId: 'plan-1',
+          plan: {
+            id: 'plan-1',
+            feePerSession: 500,
+            therapist: { user: { name: 'Dr. Neha' } },
+            department: { name: 'OT' },
+          },
           payments: [],
           appointment: {
             id: 'appt-2',
             startsAt: new Date('2026-03-08T10:00:00Z'),
+            status: AppointmentStatus.SCHEDULED,
             therapist: { user: { name: 'Dr. Neha' }, department: { name: 'OT' } },
           },
         },
@@ -335,6 +351,8 @@ describe('ClientService', () => {
       });
       expect(res.data).toHaveLength(2);
       expect(res.data[0].therapistName).toBe('Dr. Neha');
+      expect(res.data[0].sessionRate).toBe(600);
+      expect(res.data[1].appointmentStatus).toBe(AppointmentStatus.SCHEDULED);
     });
   });
 });

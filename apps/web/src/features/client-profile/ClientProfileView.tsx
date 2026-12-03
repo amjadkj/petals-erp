@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import { usePageTitle } from '@/lib/context/PageTitleContext';
 import { usePermissions } from '@/lib/permissions/usePermissions';
 import { clientsApi, ClientProfileHeader } from '@/lib/api/clients';
@@ -81,12 +81,19 @@ const EditClientModal = dynamic(
 export function ClientProfileView() {
   usePageTitle('Clients');
   const params = useParams();
+  const searchParams = useSearchParams();
   const clientId = (params?.id as string) || '';
+  const requestedTab = searchParams?.get('tab') as ProfileTabId | null;
   const queryClient = useQueryClient();
   const { myRole } = usePermissions();
   const role = myRole || RoleKey.DIRECTOR;
 
-  const [activeTab, setActiveTab] = useState<ProfileTabId>('overview');
+  const [activeTab, setActiveTab] = useState<ProfileTabId>(() => {
+    if (requestedTab && ALL_PROFILE_TABS.some((t) => t.id === requestedTab)) {
+      return requestedTab;
+    }
+    return 'overview';
+  });
   const [isEditOpen, setIsEditOpen] = useState(false);
 
   // Fetch client header
@@ -188,6 +195,12 @@ export function ClientProfileView() {
 
   const visibleTabs = ALL_PROFILE_TABS.filter((t) => allowedTabIds.includes(t.id));
 
+  React.useEffect(() => {
+    if (requestedTab && allowedTabIds.includes(requestedTab)) {
+      setActiveTab(requestedTab);
+    }
+  }, [requestedTab, allowedTabIds]);
+
   if (isClientLoading) {
     return (
       <div className="space-y-6 animate-pulse p-4">
@@ -220,6 +233,7 @@ export function ClientProfileView() {
 
   const handleRefreshAll = () => {
     queryClient.invalidateQueries({ queryKey: ['client', clientId] });
+    queryClient.invalidateQueries({ queryKey: ['client-payments', clientId] });
     refetchClient();
     refetchAssessments();
     refetchPlans();
@@ -312,7 +326,7 @@ export function ClientProfileView() {
         )}
 
         {activeTab === 'payments' && (
-          <PaymentsTab clientId={clientId} />
+          <PaymentsTab clientId={clientId} clientName={client.name} />
         )}
       </div>
 

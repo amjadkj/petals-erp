@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Tabs, TabList, TabTrigger, TabContent } from '@/components/ui/Tabs';
 import { useToast } from '@/components/ui/Toast';
@@ -26,19 +27,23 @@ import type { PaymentRow, OverdueAccount } from '../types';
 export function FinancialView() {
   const { showToast } = useToast();
   const queryClient = useQueryClient();
+  const searchParams = useSearchParams();
   const { can, isModuleEnabled, myRole } = usePermissions();
+  const permissions = usePermissionsStore((s) => s.permissions);
   const selectedBranchId = usePermissionsStore((s) => s.selectedBranchId);
 
   // Helper to check sub-module permissions with backward compatibility
-  const isSubmoduleActive = (subMod: AppModule, parentMod: AppModule) => {
-    if (myRole === RoleKey.DIRECTOR) return true;
-    const perms = usePermissionsStore.getState().permissions;
-    if (perms && subMod in perms) {
-      return !!perms[subMod]?.enabled;
-    }
-    if (subMod === AppModule.FINANCIAL_PNL) return false;
-    return isModuleEnabled(parentMod);
-  };
+  const isSubmoduleActive = React.useCallback(
+    (subMod: AppModule, parentMod: AppModule) => {
+      if (myRole === RoleKey.DIRECTOR) return true;
+      if (permissions && subMod in permissions) {
+        return !!permissions[subMod]?.enabled;
+      }
+      if (subMod === AppModule.FINANCIAL_PNL) return false;
+      return isModuleEnabled(parentMod);
+    },
+    [myRole, permissions, isModuleEnabled],
+  );
 
   const isPaymentsEnabled = isSubmoduleActive(AppModule.FINANCIAL_PAYMENTS, AppModule.FINANCIAL);
   const isClientPaymentsEnabled = isSubmoduleActive(AppModule.FINANCIAL_CLIENT_PAYMENTS, AppModule.FINANCIAL);
@@ -49,29 +54,43 @@ export function FinancialView() {
 
   const availableTabs = React.useMemo(() => {
     const list: Array<{
-      id: 'payments' | 'client-payments' | 'overview' | 'expenses' | 'tracking' | 'pnl';
+      id: 'client-payments' | 'payments' | 'overview' | 'expenses' | 'tracking' | 'pnl';
       label: string;
     }> = [];
-    if (isPaymentsEnabled) list.push({ id: 'payments', label: 'Payments & Invoices' });
     if (isClientPaymentsEnabled) list.push({ id: 'client-payments', label: 'Client-Wise Payments' });
+    if (isPaymentsEnabled) list.push({ id: 'payments', label: 'Payments & Invoices' });
     if (isRevenueEnabled) list.push({ id: 'overview', label: 'Revenue Overview' });
     if (isExpensesEnabled) list.push({ id: 'expenses', label: 'Operating Expenses' });
     if (isTrackingEnabled) list.push({ id: 'tracking', label: 'Monthly Tracking' });
     if (isPnlEnabled) list.push({ id: 'pnl', label: 'P&L (Confidential)' });
     return list;
-  }, [isPaymentsEnabled, isClientPaymentsEnabled, isRevenueEnabled, isExpensesEnabled, isTrackingEnabled, isPnlEnabled]);
+  }, [isClientPaymentsEnabled, isPaymentsEnabled, isRevenueEnabled, isExpensesEnabled, isTrackingEnabled, isPnlEnabled]);
+
+  const requestedTab = searchParams?.get('tab') as
+    | 'client-payments'
+    | 'payments'
+    | 'overview'
+    | 'expenses'
+    | 'tracking'
+    | 'pnl'
+    | null;
 
   const [activeMainTab, setActiveMainTab] = useState<
-    'payments' | 'client-payments' | 'overview' | 'expenses' | 'tracking' | 'pnl'
+    'client-payments' | 'payments' | 'overview' | 'expenses' | 'tracking' | 'pnl'
   >(() => {
-    return availableTabs[0]?.id || 'payments';
+    if (requestedTab && availableTabs.some((t) => t.id === requestedTab)) {
+      return requestedTab;
+    }
+    return availableTabs[0]?.id || 'client-payments';
   });
 
   React.useEffect(() => {
-    if (availableTabs.length > 0 && !availableTabs.some((t) => t.id === activeMainTab)) {
+    if (requestedTab && availableTabs.some((t) => t.id === requestedTab)) {
+      setActiveMainTab(requestedTab);
+    } else if (availableTabs.length > 0 && !availableTabs.some((t) => t.id === activeMainTab)) {
       setActiveMainTab(availableTabs[0].id);
     }
-  }, [availableTabs, activeMainTab]);
+  }, [requestedTab, availableTabs, activeMainTab]);
 
   const [isRecordModalOpen, setIsRecordModalOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
@@ -123,13 +142,13 @@ export function FinancialView() {
   // Fetch payments
   const { data: paymentsData, isLoading: isPaymentsLoading } = useQuery({
     queryKey: ['finance', 'payments', selectedBranchId],
-    queryFn: () => financeApi.getPayments(),
+    queryFn: () => financeApi.getPayments({ pageSize: '100' }),
   });
 
   // Fetch invoices (for pending and open balances)
   const { data: invoicesData, isLoading: isInvoicesLoading } = useQuery({
     queryKey: ['finance', 'invoices', selectedBranchId],
-    queryFn: () => financeApi.getInvoices(),
+    queryFn: () => financeApi.getInvoices({ pageSize: '100' }),
   });
 
   // Fetch payments due
@@ -141,41 +160,74 @@ export function FinancialView() {
   const invoices = invoicesData?.data || [];
   const rawPayments = paymentsData?.data || [];
 
-  // Synthesize table rows
+  // Synthesize table rows from real invoices
   const paymentRows: PaymentRow[] = React.useMemo(() => {
-    const list: PaymentRow[] = [];
+    return invoices.map((inv: any) => {
+      const amount = Number(inv.amount || 0);
+      const paidAmount = Number(inv.paidAmount ?? inv.totalPaid ?? 0);
+      const balanceDue = Number(inv.balanceDue ?? Math.max(0, amount - paidAmount));
+      const latestPayment = inv.payments?.[0];
+      const invoiceNo = inv.invoiceNo || inv.invoiceNumber;
 
-    // From invoices
-    if (invoices.length > 0) {
-      invoices.forEach((inv) => {
-        list.push({
-          id: inv.id,
-          clientName: inv.clientName || 'Client',
-          clientId: inv.clientId,
-          invoiceId: inv.id,
-          date: inv.createdAt,
-          amount: inv.amount,
-          method: inv.status === InvoiceStatus.PAID ? PaymentMethod.UPI : undefined,
-          status: inv.status,
-          receiptNumber: inv.status === InvoiceStatus.PAID ? `PTL-${inv.invoiceNumber?.replace('INV-', '') || '1028'}` : undefined,
-          dueDate: inv.dueDate,
-        });
-      });
-    } else {
-      // Fallback mock table rows matching design doc mockups
-      list.push(
-        { id: 'p1', clientName: 'Aarav Sharma', date: '2026-11-10', amount: 3500, method: PaymentMethod.UPI, status: InvoiceStatus.PAID, receiptNumber: 'PTL-1028' },
-        { id: 'p2', clientName: 'Diya Patel', date: '2026-11-09', amount: 4200, method: PaymentMethod.CARD, status: InvoiceStatus.PAID, receiptNumber: 'PTL-1027' },
-        { id: 'p3', clientName: 'Kabir Verma', date: '2026-11-08', amount: 3000, method: undefined, status: InvoiceStatus.PENDING, receiptNumber: undefined, dueDate: '2026-10-31' },
-        { id: 'p4', clientName: 'Ananya Iyer', date: '2026-11-06', amount: 5000, method: PaymentMethod.BANK_TRANSFER, status: InvoiceStatus.ADVANCE, receiptNumber: 'PTL-1026' },
-        { id: 'p5', clientName: 'Rohan Mehra', date: '2026-11-04', amount: 3500, method: undefined, status: InvoiceStatus.PENDING, receiptNumber: undefined, dueDate: '2026-11-02' },
-        { id: 'p6', clientName: 'Meera Rao', date: '2026-11-02', amount: 3500, method: PaymentMethod.CASH, status: InvoiceStatus.PAID, receiptNumber: 'PTL-1025' },
-        { id: 'p7', clientName: 'Vihaan Joshi', date: '2026-10-28', amount: 4000, method: undefined, status: InvoiceStatus.PENDING, receiptNumber: undefined, dueDate: '2026-10-25' },
-      );
-    }
+      return {
+        id: inv.id,
+        clientName: inv.client?.name || inv.clientName || 'Client',
+        clientId: inv.clientId,
+        invoiceId: inv.id,
+        invoiceNo,
+        date: inv.sessionDate || inv.issuedOn || inv.createdAt,
+        sessionDate: inv.sessionDate || inv.appointment?.startsAt || inv.issuedOn,
+        therapistName: inv.therapistName || inv.appointment?.therapist?.user?.name || undefined,
+        amount,
+        paidAmount,
+        balanceDue,
+        method: inv.latestPaymentMethod || latestPayment?.method || (inv.status === InvoiceStatus.PAID ? PaymentMethod.UPI : undefined),
+        status: inv.status,
+        receiptNumber: inv.latestReceiptNo || latestPayment?.receiptNo || undefined,
+        dueDate: inv.dueOn || inv.dueDate,
+      };
+    });
+  }, [invoices]);
 
-    return list;
-  }, [invoices, rawPayments]);
+  // Real summary stats computed from live invoices and payments
+  const statMetrics = React.useMemo(() => {
+    const now = new Date();
+    const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+
+    const paidThisMonth = rawPayments.reduce((sum: number, p: any) => {
+      const paidAt = new Date(p.paidAt || p.createdAt);
+      return paidAt >= monthStart ? sum + Number(p.amount || 0) : sum;
+    }, 0);
+
+    const receivedThisWeek = rawPayments.reduce((sum: number, p: any) => {
+      const paidAt = new Date(p.paidAt || p.createdAt);
+      return paidAt >= weekAgo ? sum + Number(p.amount || 0) : sum;
+    }, 0);
+
+    const pendingRows = paymentRows.filter((r) => r.status === InvoiceStatus.PENDING);
+    const pendingAmount = pendingRows.reduce(
+      (sum, r) => sum + Number(r.balanceDue ?? r.amount),
+      0,
+    );
+    const pendingClients = new Set(pendingRows.map((r) => r.clientId).filter(Boolean));
+    const overdueCount = pendingRows.filter((r) => {
+      if (!r.dueDate) return false;
+      return new Date(r.dueDate) < now;
+    }).length;
+    const advanceBalance = paymentRows
+      .filter((r) => r.status === InvoiceStatus.ADVANCE)
+      .reduce((sum, r) => sum + Number(r.amount), 0);
+
+    return {
+      paidThisMonth,
+      pendingAmount,
+      pendingCount: pendingClients.size || pendingRows.length,
+      overdueCount,
+      advanceBalance,
+      receivedThisWeek,
+    };
+  }, [rawPayments, paymentRows]);
 
   // Overdue accounts for gentle reminder panel (up to 3)
   const overdueAccounts: OverdueAccount[] = React.useMemo(() => {
@@ -187,8 +239,8 @@ export function FinancialView() {
         clientName: p.clientName,
         clientId: p.clientId || 'client-default',
         invoiceId: p.invoiceId || p.id,
-        amount: p.amount,
-        dueDate: p.dueDate || '2026-10-31',
+        amount: p.balanceDue ?? p.amount,
+        dueDate: p.dueDate || p.date,
       }));
   }, [paymentRows]);
 
@@ -227,6 +279,12 @@ export function FinancialView() {
       {/* 4 Stat Cards */}
       {isPaymentsEnabled && (
         <PaymentStatCards
+          paidThisMonth={statMetrics.paidThisMonth}
+          pendingAmount={statMetrics.pendingAmount}
+          pendingCount={statMetrics.pendingCount}
+          overdueCount={statMetrics.overdueCount}
+          advanceBalance={statMetrics.advanceBalance}
+          receivedThisWeek={statMetrics.receivedThisWeek}
           isLoading={isPaymentsLoading || isInvoicesLoading}
         />
       )}

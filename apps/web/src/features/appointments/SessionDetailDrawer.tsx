@@ -467,14 +467,14 @@ export function SessionDetailDrawer({
                     disabled={isPaying}
                     className="w-full h-8 text-xs font-semibold"
                   >
-                    {isPaying ? 'Confirming...' : 'Confirm Payment'}
+                    {isPaying ? 'Approving...' : 'Approve & Mark Paid'}
                   </Button>
                 </form>
               )}
             </div>
           ) : (
             <p className="text-xs text-gray-400 italic">
-              Invoice is automatically generated when the session is marked Attended.
+              No active Treatment Plan rate or branch assessment fee linked to this session yet.
             </p>
           )}
         </div>

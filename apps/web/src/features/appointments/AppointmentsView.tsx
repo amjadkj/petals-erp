@@ -185,6 +185,8 @@ export function AppointmentsView() {
   const handleSuccessMutation = () => {
     refetch();
     queryClient.invalidateQueries({ queryKey: ['appointments'] });
+    queryClient.invalidateQueries({ queryKey: ['finance'] });
+    queryClient.invalidateQueries({ queryKey: ['client-payments'] });
   };
 
   // Format therapists for select controls

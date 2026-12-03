@@ -302,9 +302,12 @@ export interface SessionPaymentDto {
   invoiceNo: string;
   invoiceStatus: InvoiceStatus;
   sessionAmount: number;
+  sessionRate?: number;
   paidAmount: number;
   balanceDue: number;
   sessionDate: string;
+  appointmentStatus?: AppointmentStatus | null;
+  planId?: string | null;
   therapistName: string;
   departmentName: string;
 }

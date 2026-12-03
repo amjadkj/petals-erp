@@ -86,6 +86,26 @@ describe('AccessService', () => {
       expect(result.reason).toContain('disabled');
     });
 
+    it('should inherit parent module permissions when sub-module has no RoleModule row in DB', async () => {
+      mockPrisma.unscopedClient.roleModule.findMany.mockResolvedValue([
+        { roleId: 'role-mgr', module: AppModule.FINANCIAL, enabled: true },
+      ]);
+      mockPrisma.unscopedClient.rolePermission.findMany.mockResolvedValue([
+        { roleId: 'role-mgr', module: AppModule.FINANCIAL, action: PermissionAction.VIEW, allowed: true },
+      ]);
+      mockPrisma.unscopedClient.userOverride.findMany.mockResolvedValue([]);
+
+      const result = await service.resolvePermission(
+        'user-mgr',
+        'role-mgr',
+        RoleKey.MANAGER,
+        AppModule.FINANCIAL_CLIENT_PAYMENTS,
+        PermissionAction.VIEW,
+      );
+
+      expect(result.allowed).toBe(true);
+    });
+
     it('should allow user override to grant permission when role denied it', async () => {
       // Role has module enabled, but CREATE action is false
       mockPrisma.unscopedClient.roleModule.findMany.mockResolvedValue([

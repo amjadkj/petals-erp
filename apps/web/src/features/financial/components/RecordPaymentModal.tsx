@@ -99,8 +99,7 @@ export function RecordPaymentModal({
       await financeApi.recordPayment(targetInvoiceId, {
         amount: Number(amount),
         method,
-        notes: notes || undefined,
-        receiptNumber,
+        receiptNo: receiptNumber,
       });
 
       showToast(`Payment of ${formatINR(Number(amount))} recorded. Receipt: ${receiptNumber}`, 'success');

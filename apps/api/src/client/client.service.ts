@@ -433,10 +433,19 @@ export class ClientService {
       where,
       include: {
         payments: { select: { amount: true } },
+        plan: {
+          select: {
+            id: true,
+            feePerSession: true,
+            therapist: { select: { user: { select: { name: true } } } },
+            department: { select: { name: true } },
+          },
+        },
         appointment: {
           select: {
             id: true,
             startsAt: true,
+            status: true,
             therapist: {
               select: {
                 user: { select: { name: true } },
@@ -456,19 +465,28 @@ export class ClientService {
     );
     const balanceDue = Math.max(0, totalBilled - totalPaid);
 
-    const data: SessionPaymentDto[] = invoices.map((inv) => {
-      const paid = inv.payments.reduce((s, p) => s + Number(p.amount), 0);
+    const data: SessionPaymentDto[] = invoices.map((inv: any) => {
+      const paid = inv.payments.reduce((s: number, p: any) => s + Number(p.amount), 0);
       return {
         appointmentId: inv.appointmentId ?? null,
         invoiceId: inv.id,
         invoiceNo: inv.invoiceNo,
         invoiceStatus: inv.status as unknown as InvoiceStatus,
         sessionAmount: Number(inv.amount),
+        sessionRate: Number(inv.plan?.feePerSession ?? inv.amount),
         paidAmount: paid,
         balanceDue: Math.max(0, Number(inv.amount) - paid),
         sessionDate: inv.appointment?.startsAt?.toISOString() ?? inv.issuedOn.toISOString(),
-        therapistName: inv.appointment?.therapist?.user?.name ?? '—',
-        departmentName: inv.appointment?.therapist?.department?.name ?? '—',
+        appointmentStatus: inv.appointment?.status ?? null,
+        planId: inv.planId ?? null,
+        therapistName:
+          inv.appointment?.therapist?.user?.name ??
+          inv.plan?.therapist?.user?.name ??
+          '—',
+        departmentName:
+          inv.appointment?.therapist?.department?.name ??
+          inv.plan?.department?.name ??
+          '—',
       };
     });
 

@@ -135,20 +135,48 @@ export class FinanceService {
         include: {
           client: { select: { id: true, name: true } },
           branch: { select: { id: true, name: true, code: true } },
-          payments: { select: { id: true, amount: true, paidAt: true, method: true, receiptNo: true } },
+          plan: { select: { id: true, feePerSession: true } },
+          appointment: {
+            select: {
+              id: true,
+              startsAt: true,
+              status: true,
+              therapist: {
+                select: {
+                  user: { select: { name: true } },
+                  department: { select: { name: true } },
+                },
+              },
+            },
+          },
+          payments: {
+            select: { id: true, amount: true, paidAt: true, method: true, receiptNo: true },
+            orderBy: { paidAt: 'desc' },
+          },
         },
       }),
       this.prisma.unscopedClient.invoice.count({ where }),
     ]);
 
-    // Attach totalPaid & balanceDue
-    const data = items.map((inv) => {
-      const totalPaid = inv.payments.reduce((acc, p) => acc + Number(p.amount), 0);
+    // Attach totalPaid, balanceDue, and flattened session/client display fields
+    const data = items.map((inv: any) => {
+      const totalPaid = inv.payments.reduce((acc: number, p: any) => acc + Number(p.amount), 0);
       const balanceDue = Math.max(0, Number(inv.amount) - totalPaid);
+      const latestPayment = inv.payments[0];
       return {
         ...inv,
+        invoiceNumber: inv.invoiceNo,
+        clientName: inv.client?.name ?? 'Client',
+        dueDate: inv.dueOn,
+        paidAmount: totalPaid,
         totalPaid,
         balanceDue,
+        sessionDate: inv.appointment?.startsAt ?? inv.issuedOn,
+        therapistName: inv.appointment?.therapist?.user?.name ?? null,
+        departmentName: inv.appointment?.therapist?.department?.name ?? null,
+        sessionRate: inv.plan?.feePerSession ? Number(inv.plan.feePerSession) : Number(inv.amount),
+        latestPaymentMethod: latestPayment?.method ?? null,
+        latestReceiptNo: latestPayment?.receiptNo ?? null,
       };
     });
 
