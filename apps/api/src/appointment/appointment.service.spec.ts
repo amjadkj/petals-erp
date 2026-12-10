@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { ConflictException, BadRequestException } from '@nestjs/common';
+import { ConflictException, BadRequestException, ValidationPipe } from '@nestjs/common';
+import { ClientAppointmentQueryDto } from './dto';
 import { AppointmentService } from './appointment.service';
 import { PrismaService } from '../common/prisma';
 import { CacheService } from '../common/redis';
@@ -18,6 +19,7 @@ describe('AppointmentService', () => {
         findFirst: jest.fn(),
         findMany: jest.fn(),
         findUnique: jest.fn(),
+        count: jest.fn(),
         create: jest.fn(),
         update: jest.fn(),
       },
@@ -657,6 +659,75 @@ describe('AppointmentService', () => {
         'u-1',
         RoleKey.MANAGER,
         ['b1'],
+      );
+    });
+
+    it('findClientAppointments includes session progressEntries with subgoal and goal', async () => {
+      prisma.unscopedClient.client.findUnique.mockResolvedValue({
+        id: 'c1',
+        branchId: 'b1',
+        deletedAt: null,
+        guardians: [],
+      });
+      prisma.unscopedClient.appointment.count.mockResolvedValue(1);
+      prisma.unscopedClient.appointment.findMany.mockResolvedValue([
+        {
+          id: 'appt-1',
+          status: AppointmentStatus.ATTENDED,
+          progressEntries: [
+            {
+              id: 'pe-1',
+              description: 'Turn taking task',
+              subgoal: {
+                id: 'sg1',
+                description: 'Eye contact',
+                goal: { id: 'g1', title: 'Social Communication' },
+              },
+            },
+          ],
+        },
+      ]);
+
+      const result = await service.findClientAppointments(
+        'c1',
+        { page: 1, pageSize: 20 } as any,
+        'u-dir',
+        RoleKey.DIRECTOR,
+        [],
+      );
+
+      expect(result.data).toHaveLength(1);
+      expect(
+        (result.data[0] as any).progressEntries[0].subgoal.goal.title,
+      ).toBe('Social Communication');
+      expect(prisma.unscopedClient.appointment.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          include: expect.objectContaining({
+            progressEntries: expect.objectContaining({
+              where: { deletedAt: null },
+              take: 1,
+            }),
+          }),
+        }),
+      );
+    });
+
+    it('accepts optional branchId query param in ClientAppointmentQueryDto under forbidNonWhitelisted ValidationPipe', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      });
+
+      const validated = await pipe.transform(
+        { branchId: '1a6c084a-af9e-40bd-aa5d-2da6ed986105' },
+        { type: 'query', metatype: ClientAppointmentQueryDto },
+      );
+
+      expect(validated).toEqual(
+        expect.objectContaining({
+          branchId: '1a6c084a-af9e-40bd-aa5d-2da6ed986105',
+        }),
       );
     });
   });

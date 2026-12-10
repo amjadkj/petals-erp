@@ -38,5 +38,10 @@ export class UpdateProgressEntryDto {
   @IsOptional()
   @IsUUID('4')
   appointmentId?: string;
+
+  @ApiPropertyOptional({ description: 'Reassign progress entry to another subgoal ID' })
+  @IsOptional()
+  @IsUUID('4')
+  subgoalId?: string;
 }
 

@@ -152,7 +152,7 @@ export function ClientProfileView() {
       const res = await clientsApi.getTreatmentPlans(clientId);
       return res?.data ?? [];
     },
-    enabled: !!clientId && activeTab === 'treatment-plans',
+    enabled: !!clientId && (activeTab === 'treatment-plans' || activeTab === 'progress'),
   });
 
   // Fetch goals (lazy: only when activeTab === 'progress')
@@ -162,7 +162,7 @@ export function ClientProfileView() {
       const res = await clientsApi.getGoals(clientId);
       return res?.data ?? [];
     },
-    enabled: !!clientId && activeTab === 'progress',
+    enabled: !!clientId && (activeTab === 'progress' || activeTab === 'sessions'),
   });
 
   const branchName =
@@ -234,6 +234,8 @@ export function ClientProfileView() {
   const handleRefreshAll = () => {
     queryClient.invalidateQueries({ queryKey: ['client', clientId] });
     queryClient.invalidateQueries({ queryKey: ['client-payments', clientId] });
+    queryClient.invalidateQueries({ queryKey: ['client-sessions', clientId] });
+    queryClient.invalidateQueries({ queryKey: ['client-goals', clientId] });
     refetchClient();
     refetchAssessments();
     refetchPlans();
@@ -303,6 +305,7 @@ export function ClientProfileView() {
           <ProgressTab
             clientId={clientId}
             goals={goals || []}
+            treatmentPlans={treatmentPlans || []}
             role={role}
             onRefresh={handleRefreshAll}
           />
@@ -322,7 +325,7 @@ export function ClientProfileView() {
         )}
 
         {activeTab === 'sessions' && (
-          <SessionsTab clientId={clientId} />
+          <SessionsTab clientId={clientId} role={role} />
         )}
 
         {activeTab === 'payments' && (

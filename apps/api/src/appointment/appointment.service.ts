@@ -955,6 +955,35 @@ export class AppointmentService {
             department: { select: { code: true, name: true } },
           },
         },
+        progressEntries: {
+          where: { deletedAt: null },
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          include: {
+            author: {
+              select: {
+                id: true,
+                user: { select: { name: true } },
+              },
+            },
+            subgoal: {
+              select: {
+                id: true,
+                description: true,
+                frequency: true,
+                goal: {
+                  select: {
+                    id: true,
+                    title: true,
+                    term: true,
+                    description: true,
+                    status: true,
+                  },
+                },
+              },
+            },
+          },
+        },
       },
     });
 

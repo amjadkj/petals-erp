@@ -1,12 +1,16 @@
 import {
+  IsArray,
   IsDateString,
   IsEnum,
+  IsNotEmpty,
   IsOptional,
   IsString,
-  IsNotEmpty,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { GoalTerm, GoalStatus } from '@petals/types';
+import { CreateSubgoalDto } from './create-subgoal.dto';
 
 export class CreateGoalDto {
   @ApiProperty({ enum: GoalTerm, example: GoalTerm.LONG })
@@ -37,5 +41,12 @@ export class CreateGoalDto {
   @IsOptional()
   @IsDateString()
   targetDate?: string;
+
+  @ApiPropertyOptional({ type: [CreateSubgoalDto], description: 'Initial subgoals under this goal' })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CreateSubgoalDto)
+  subgoals?: CreateSubgoalDto[];
 }
 

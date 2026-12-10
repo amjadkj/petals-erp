@@ -1,26 +1,26 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Button, StatusChip } from '@/components/ui';
+import { useQueryClient } from '@tanstack/react-query';
+import { Button, Input, Select, StatusChip, useToast } from '@/components/ui';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { GoalItem, SubgoalItem } from '@/lib/api/clients';
+import { clientsApi, GoalItem, SubgoalItem, TreatmentPlanItem } from '@/lib/api/clients';
 import { AddProgressEntryModal } from '../modals/AddProgressEntryModal';
+import { AddLongTermGoalModal } from '../modals/AddLongTermGoalModal';
+import { usePermissions } from '@/lib/permissions/usePermissions';
 import {
   ChevronDown,
   ChevronRight,
   Plus,
   Target,
-  CheckCircle2,
-  TrendingUp,
   Calendar,
-  User,
-  FileText,
 } from 'lucide-react';
-import { RoleKey } from '@petals/types';
+import { AppModule, GoalStatus, PermissionAction, RoleKey, SubgoalFrequency } from '@petals/types';
 
 interface ProgressTabProps {
   clientId: string;
   goals: GoalItem[];
+  treatmentPlans?: TreatmentPlanItem[];
   role: RoleKey;
   onRefresh: () => void;
 }
@@ -28,12 +28,24 @@ interface ProgressTabProps {
 export function ProgressTab({
   clientId,
   goals = [],
+  treatmentPlans = [],
   role,
   onRefresh,
 }: ProgressTabProps) {
+  const { showToast } = useToast();
+  const queryClient = useQueryClient();
+  const { can } = usePermissions();
+
   const [expandedGoalIds, setExpandedGoalIds] = useState<string[]>([]);
   const [activeSubgoal, setActiveSubgoal] = useState<SubgoalItem | null>(null);
   const [isEntryModalOpen, setIsEntryModalOpen] = useState(false);
+  const [isAddGoalOpen, setIsAddGoalOpen] = useState(false);
+
+  // Inline subgoal creation state per goal
+  const [addingSubgoalForGoalId, setAddingSubgoalForGoalId] = useState<string | null>(null);
+  const [newSubgoalDesc, setNewSubgoalDesc] = useState('');
+  const [newSubgoalFreq, setNewSubgoalFreq] = useState<SubgoalFrequency>(SubgoalFrequency.WEEKLY);
+  const [isCreatingSubgoal, setIsCreatingSubgoal] = useState(false);
 
   const toggleGoal = (id: string) => {
     setExpandedGoalIds((prev) =>
@@ -46,12 +58,36 @@ export function ProgressTab({
     setIsEntryModalOpen(true);
   };
 
-  const isStaff = role === RoleKey.DIRECTOR || role === RoleKey.THERAPIST;
+  const handleCreateSubgoal = async (goalId: string) => {
+    if (!newSubgoalDesc.trim() || isCreatingSubgoal) return;
+    setIsCreatingSubgoal(true);
+    try {
+      await clientsApi.createSubgoal(goalId, {
+        description: newSubgoalDesc.trim(),
+        frequency: newSubgoalFreq,
+        status: GoalStatus.NOT_STARTED,
+      });
+      showToast('Subgoal added!', 'success');
+      setNewSubgoalDesc('');
+      setAddingSubgoalForGoalId(null);
+      queryClient.invalidateQueries({ queryKey: ['client-goals', clientId] });
+      onRefresh();
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to create subgoal', 'error');
+    } finally {
+      setIsCreatingSubgoal(false);
+    }
+  };
+
+  const isStaff =
+    role === RoleKey.DIRECTOR ||
+    role === RoleKey.THERAPIST ||
+    can(AppModule.PROFILE_PROGRESS, PermissionAction.CREATE);
 
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="font-quicksand font-bold text-lg text-ink">
             Clinical Goals & Progress Tracking
@@ -60,6 +96,18 @@ export function ProgressTab({
             Long-term goals, granular subgoals, and clinical session entry history
           </p>
         </div>
+
+        {isStaff && (
+          <Button
+            type="button"
+            variant="primary"
+            onClick={() => setIsAddGoalOpen(true)}
+            className="h-9 px-3.5 text-xs md:text-sm flex items-center gap-1.5 font-semibold shrink-0 self-start sm:self-auto"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add Long-Term Goal</span>
+          </Button>
+        )}
       </div>
 
       {/* Goals List or Empty State */}
@@ -74,6 +122,8 @@ export function ProgressTab({
           {goals.map((goal) => {
             const isExpanded = expandedGoalIds.includes(goal.id);
             const subgoals = goal.subgoals || [];
+            const domainLabel = goal.domain || goal.plan?.department?.name;
+            const authorLabel = goal.authorName || goal.plan?.therapist?.user?.name || 'Assigned Therapist';
 
             return (
               <div
@@ -102,20 +152,30 @@ export function ProgressTab({
                         <span className="text-xs font-bold px-2 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-200 uppercase tracking-wide">
                           {goal.term || 'LONG'}-TERM GOAL
                         </span>
-                        {goal.domain && (
+                        {domainLabel && (
                           <span className="text-xs font-semibold text-teal-700 bg-teal-50 px-2 py-0.5 rounded border border-teal-200">
-                            {goal.domain}
+                            {domainLabel}
                           </span>
                         )}
                         <StatusChip status={goal.status || 'IN_PROGRESS'} />
                       </div>
-                      <p className="font-medium text-sm text-ink mt-2 leading-relaxed">
-                        {goal.description}
-                      </p>
+                      <h3 className="font-semibold text-sm md:text-base text-ink mt-2">
+                        {goal.title || goal.description}
+                      </h3>
+                      {goal.title && goal.description && (
+                        <p className="text-xs text-gray-600 mt-1 leading-relaxed">
+                          {goal.description}
+                        </p>
+                      )}
+                      {goal.baseline && (
+                        <p className="text-xs text-gray-500 mt-1">
+                          <span className="font-medium">Baseline:</span> {goal.baseline}
+                        </p>
+                      )}
                       <div className="flex items-center gap-3 text-xs text-gray-400 mt-2">
-                        <span>Authored by: {goal.authorName || 'Assigned Therapist'}</span>
+                        <span>Therapist: {authorLabel}</span>
                         <span>·</span>
-                        <span>{subgoals.length} target subgoals</span>
+                        <span>{subgoals.length} subgoal{subgoals.length === 1 ? '' : 's'}</span>
                       </div>
                     </div>
                   </div>
@@ -124,9 +184,70 @@ export function ProgressTab({
                 {/* Subgoals Body */}
                 {isExpanded && (
                   <div className="border-t border-[#E6D8F1]/40 bg-[#FAF8FB] p-5 space-y-4">
-                    <div className="text-xs font-bold uppercase tracking-wider text-gray-500">
-                      Subgoals & Progress Log
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                        Subgoals & Progress Log
+                      </div>
+                      {isStaff && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setAddingSubgoalForGoalId(
+                              addingSubgoalForGoalId === goal.id ? null : goal.id,
+                            );
+                            setNewSubgoalDesc('');
+                          }}
+                          className="h-7 px-2.5 text-xs flex items-center gap-1 border-purple-200 text-purple-800 hover:bg-purple-50"
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>Add Subgoal</span>
+                        </Button>
+                      )}
                     </div>
+
+                    {addingSubgoalForGoalId === goal.id && (
+                      <div className="p-3.5 bg-white border border-purple-200 rounded-btn space-y-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-[1fr_140px] gap-2.5">
+                          <Input
+                            label="New Subgoal Description"
+                            placeholder="e.g. Produces 2-word combinations on 8/10 prompts"
+                            value={newSubgoalDesc}
+                            onChange={(e) => setNewSubgoalDesc(e.target.value)}
+                          />
+                          <Select
+                            label="Frequency"
+                            value={newSubgoalFreq}
+                            onChange={(e) => setNewSubgoalFreq(e.target.value as SubgoalFrequency)}
+                            options={[
+                              { value: SubgoalFrequency.DAILY, label: 'Daily' },
+                              { value: SubgoalFrequency.WEEKLY, label: 'Weekly' },
+                              { value: SubgoalFrequency.MONTHLY, label: 'Monthly' },
+                            ]}
+                          />
+                        </div>
+                        <div className="flex items-center justify-end gap-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => setAddingSubgoalForGoalId(null)}
+                            className="h-7 px-2.5 text-xs"
+                          >
+                            Cancel
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="primary"
+                            disabled={!newSubgoalDesc.trim() || isCreatingSubgoal}
+                            onClick={() => handleCreateSubgoal(goal.id)}
+                            className="h-7 px-3 text-xs font-semibold"
+                          >
+                            {isCreatingSubgoal ? 'Saving...' : 'Save Subgoal'}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
 
                     {subgoals.length === 0 ? (
                       <p className="text-xs text-gray-400 italic">No subgoals defined under this goal.</p>
@@ -143,6 +264,9 @@ export function ProgressTab({
                                 <span className="w-2 h-2 rounded-full bg-teal-500" />
                                 <span className="font-semibold text-xs md:text-sm text-ink">
                                   {subgoal.description}
+                                </span>
+                                <span className="text-[11px] text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded capitalize">
+                                  {subgoal.frequency.toLowerCase()}
                                 </span>
                               </div>
                               <div className="flex items-center gap-2 self-end sm:self-auto">
@@ -177,7 +301,8 @@ export function ProgressTab({
                                           year: 'numeric',
                                         })
                                       : '—';
-                                    const responseText = (pe as any).response || pe.clientResponse;
+                                    const responseText = pe.response || pe.clientResponse;
+                                    const peAuthor = pe.author?.user?.name || pe.authorName || 'Therapist';
 
                                     return (
                                       <div
@@ -189,18 +314,16 @@ export function ProgressTab({
                                             <Calendar className="w-3.5 h-3.5 text-purple-600" />
                                             <span className="font-semibold text-ink">{dateFormatted}</span>
                                             <span className="text-gray-400">·</span>
-                                            <span className="text-gray-500">
-                                              By {pe.authorName || 'Therapist'}
-                                            </span>
+                                            <span className="text-gray-500">By {peAuthor}</span>
                                           </div>
                                           <span className="font-bold text-teal-700 bg-teal-50 px-2 py-0.5 rounded border border-teal-200">
                                             {pe.level}
                                           </span>
                                         </div>
-                                        <p className="text-gray-700">{pe.description}</p>
+                                        {pe.description && <p className="text-gray-700">{pe.description}</p>}
                                         {responseText && (
                                           <p className="text-gray-600 italic">
-                                            Response: "{responseText}"
+                                            Response: &quot;{responseText}&quot;
                                           </p>
                                         )}
                                         {pe.remarks && (
@@ -236,6 +359,16 @@ export function ProgressTab({
           onClose={() => setIsEntryModalOpen(false)}
           subgoalId={activeSubgoal.id}
           subgoalTitle={activeSubgoal.description}
+          onSuccess={onRefresh}
+        />
+      )}
+
+      {isAddGoalOpen && (
+        <AddLongTermGoalModal
+          isOpen={isAddGoalOpen}
+          onClose={() => setIsAddGoalOpen(false)}
+          clientId={clientId}
+          treatmentPlans={treatmentPlans}
           onSuccess={onRefresh}
         />
       )}

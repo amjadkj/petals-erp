@@ -3,8 +3,10 @@ import {
   NotFoundException,
   ForbiddenException,
   BadRequestException,
+  ConflictException,
 } from '@nestjs/common';
 import {
+  AppointmentStatus,
   RoleKey,
   PlanStatus,
   NotificationType,
@@ -513,19 +515,57 @@ export class ClinicalService {
   ) {
     await this.checkClientReadAccess(clientId, userId, roleKey, userBranchIds);
 
-    return this.prisma.unscopedClient.goal.findMany({
+    const goals = await this.prisma.unscopedClient.goal.findMany({
       where: {
         plan: { clientId },
         deletedAt: null,
       },
       include: {
+        plan: {
+          select: {
+            id: true,
+            department: { select: { id: true, name: true } },
+            therapist: { select: { id: true, user: { select: { name: true } } } },
+          },
+        },
         subgoals: {
           where: { deletedAt: null },
           orderBy: { createdAt: 'asc' },
+          include: {
+            progressEntries: {
+              where: { deletedAt: null },
+              orderBy: [{ entryDate: 'desc' }, { createdAt: 'desc' }],
+              take: 10,
+              include: {
+                author: {
+                  select: {
+                    id: true,
+                    user: { select: { name: true } },
+                  },
+                },
+                appointment: {
+                  select: { id: true, startsAt: true, status: true },
+                },
+              },
+            },
+          },
         },
       },
       orderBy: [{ term: 'asc' }, { createdAt: 'desc' }],
     });
+
+    return goals.map((goal: any) => ({
+      ...goal,
+      domain: goal.plan?.department?.name ?? goal.domain,
+      authorName: goal.plan?.therapist?.user?.name ?? undefined,
+      subgoals: (goal.subgoals || []).map((sg: any) => ({
+        ...sg,
+        progressEntries: (sg.progressEntries || []).map((pe: any) => ({
+          ...pe,
+          authorName: pe.author?.user?.name ?? undefined,
+        })),
+      })),
+    }));
   }
 
   async createGoal(
@@ -550,6 +590,19 @@ export class ClinicalService {
         description: dto.description,
         status: dto.status,
         targetDate: dto.targetDate ? new Date(dto.targetDate) : undefined,
+        ...(dto.subgoals?.length
+          ? {
+              subgoals: {
+                create: dto.subgoals.map((s) => ({
+                  frequency: s.frequency,
+                  description: s.description,
+                  status: s.status,
+                  startDate: s.startDate ? new Date(s.startDate) : undefined,
+                  endDate: s.endDate ? new Date(s.endDate) : undefined,
+                })),
+              },
+            }
+          : {}),
       },
       include: {
         subgoals: { where: { deletedAt: null } },
@@ -797,19 +850,47 @@ export class ClinicalService {
     const clientId = subgoal.goal.plan.clientId;
     await this.checkClientReadAccess(clientId, userId, roleKey, userBranchIds);
 
+    let linkedAppointmentTherapistId: string | null = null;
+    if (dto.appointmentId) {
+      const appt = await this.prisma.unscopedClient.appointment.findFirst({
+        where: { id: dto.appointmentId, clientId },
+        select: { id: true, status: true, therapistId: true },
+      });
+      if (!appt) {
+        throw new NotFoundException(`Appointment "${dto.appointmentId}" not found for this client`);
+      }
+      if (appt.status !== AppointmentStatus.ATTENDED) {
+        throw new BadRequestException('Session report can only be added for attended sessions');
+      }
+      if (this.prisma.unscopedClient.progressEntry.findFirst) {
+        const existingEntry = await this.prisma.unscopedClient.progressEntry.findFirst({
+          where: { appointmentId: dto.appointmentId, deletedAt: null },
+          select: { id: true },
+        });
+        if (existingEntry) {
+          throw new ConflictException('A session report already exists for this appointment');
+        }
+      }
+      linkedAppointmentTherapistId = appt.therapistId;
+    }
+
     let authorId: string;
     const emp = await this.getEmployeeForUser(userId);
     if (emp) {
       authorId = emp.id;
-    } else if (roleKey === RoleKey.DIRECTOR) {
-      // Find primary therapist for the treatment plan
-      const plan = await this.prisma.unscopedClient.treatmentPlan.findUnique({
-        where: { id: subgoal.goal.planId },
-      });
-      if (plan) {
-        authorId = plan.therapistId;
+    } else if (roleKey === RoleKey.DIRECTOR || roleKey === RoleKey.MANAGER) {
+      if (linkedAppointmentTherapistId) {
+        authorId = linkedAppointmentTherapistId;
       } else {
-        throw new BadRequestException('Employee author required for progress entry');
+        // Find primary therapist for the treatment plan
+        const plan = await this.prisma.unscopedClient.treatmentPlan.findUnique({
+          where: { id: subgoal.goal.planId },
+        });
+        if (plan) {
+          authorId = plan.therapistId;
+        } else {
+          throw new BadRequestException('Employee author required for progress entry');
+        }
       }
     } else {
       throw new BadRequestException('Current user does not have an associated employee profile');
@@ -832,6 +913,13 @@ export class ClinicalService {
             id: true,
             designation: true,
             user: { select: { id: true, name: true, email: true } },
+          },
+        },
+        subgoal: {
+          select: {
+            id: true,
+            description: true,
+            goal: { select: { id: true, title: true, term: true } },
           },
         },
       },
@@ -860,6 +948,15 @@ export class ClinicalService {
       }
     }
 
+    if (dto.subgoalId && dto.subgoalId !== existing.subgoalId) {
+      const targetSubgoal = await this.prisma.unscopedClient.subgoal.findUnique({
+        where: { id: dto.subgoalId },
+      });
+      if (!targetSubgoal || targetSubgoal.deletedAt) {
+        throw new NotFoundException(`Subgoal "${dto.subgoalId}" not found`);
+      }
+    }
+
     return this.prisma.$transaction(async (tx) => {
       await this.versionService.recordEdit(
         {
@@ -875,6 +972,7 @@ export class ClinicalService {
       return tx.progressEntry.update({
         where: { id },
         data: {
+          subgoalId: dto.subgoalId,
           entryDate: dto.entryDate ? new Date(dto.entryDate) : undefined,
           description: dto.description,
           response: dto.response,
@@ -888,6 +986,13 @@ export class ClinicalService {
               id: true,
               designation: true,
               user: { select: { id: true, name: true, email: true } },
+            },
+          },
+          subgoal: {
+            select: {
+              id: true,
+              description: true,
+              goal: { select: { id: true, title: true, term: true } },
             },
           },
         },

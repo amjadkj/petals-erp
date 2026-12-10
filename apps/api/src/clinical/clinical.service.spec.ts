@@ -45,6 +45,7 @@ describe('ClinicalService', () => {
         update: jest.fn(),
       },
       progressEntry: {
+        findFirst: jest.fn(),
         findMany: jest.fn(),
         findUnique: jest.fn(),
         create: jest.fn(),
@@ -258,6 +259,194 @@ describe('ClinicalService', () => {
       const goals = await service.findGoals('c1', 'u-dir', RoleKey.DIRECTOR, []);
       expect(goals).toHaveLength(1);
       expect(goals[0].subgoals).toHaveLength(1);
+    });
+
+    it('creates a long-term goal with nested subgoals in one call', async () => {
+      prisma.unscopedClient.treatmentPlan.findUnique.mockResolvedValue({
+        id: 'tp1',
+        clientId: 'c1',
+        branchId: 'b1',
+        deletedAt: null,
+        client: { id: 'c1', branchId: 'b1', deletedAt: null, guardians: [] },
+      });
+      prisma.unscopedClient.client.findUnique.mockResolvedValue({
+        id: 'c1',
+        branchId: 'b1',
+        deletedAt: null,
+        guardians: [],
+      });
+      prisma.unscopedClient.employee.findUnique.mockResolvedValue({ id: 'emp-dir' });
+      prisma.unscopedClient.goal.create.mockResolvedValue({
+        id: 'g-new',
+        planId: 'tp1',
+        title: 'Improve Expressive Speech',
+        term: 'LONG',
+        subgoals: [
+          { id: 'sg1', description: 'Use 2-word phrases', frequency: 'DAILY' },
+          { id: 'sg2', description: 'Request preferred toy', frequency: 'WEEKLY' },
+        ],
+      });
+
+      const created = await service.createGoal(
+        'tp1',
+        {
+          title: 'Improve Expressive Speech',
+          term: 'LONG' as any,
+          subgoals: [
+            { description: 'Use 2-word phrases', frequency: 'DAILY' as any },
+            { description: 'Request preferred toy', frequency: 'WEEKLY' as any },
+          ],
+        },
+        'u-dir',
+        RoleKey.DIRECTOR,
+      );
+
+      expect(created.subgoals).toHaveLength(2);
+      expect(prisma.unscopedClient.goal.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            subgoals: {
+              create: [
+                { description: 'Use 2-word phrases', frequency: 'DAILY' },
+                { description: 'Request preferred toy', frequency: 'WEEKLY' },
+              ],
+            },
+          }),
+        }),
+      );
+    });
+
+    it('rejects duplicate session report for an attended appointment', async () => {
+      prisma.unscopedClient.subgoal.findUnique.mockResolvedValue({
+        id: 'sg1',
+        goal: { plan: { clientId: 'c1', client: { id: 'c1', branchId: 'b1' } } },
+      });
+      prisma.unscopedClient.client.findUnique.mockResolvedValue({
+        id: 'c1',
+        branchId: 'b1',
+        deletedAt: null,
+        guardians: [],
+      });
+      prisma.unscopedClient.appointment.findFirst.mockResolvedValue({
+        id: 'appt-1',
+        status: 'ATTENDED',
+        therapistId: 'emp-t1',
+      });
+      prisma.unscopedClient.progressEntry.findFirst.mockResolvedValue({
+        id: 'pe-existing',
+      });
+
+      await expect(
+        service.createProgressEntry(
+          'sg1',
+          {
+            entryDate: '2026-04-01T10:00:00.000Z',
+            appointmentId: 'appt-1',
+            level: 'PROGRESSING' as any,
+            description: 'Duplicate entry',
+          },
+          'u-dir',
+          RoleKey.DIRECTOR,
+          [],
+        ),
+      ).rejects.toThrow(/already exists/i);
+    });
+
+    it('falls back to appointment therapistId when author has no employee profile', async () => {
+      prisma.unscopedClient.subgoal.findUnique.mockResolvedValue({
+        id: 'sg1',
+        goal: { plan: { clientId: 'c1', client: { id: 'c1', branchId: 'b1' } } },
+      });
+      prisma.unscopedClient.client.findUnique.mockResolvedValue({
+        id: 'c1',
+        branchId: 'b1',
+        deletedAt: null,
+        guardians: [],
+      });
+      prisma.unscopedClient.appointment.findFirst.mockResolvedValue({
+        id: 'appt-1',
+        status: 'ATTENDED',
+        therapistId: 'emp-t1',
+      });
+      prisma.unscopedClient.progressEntry.findFirst.mockResolvedValue(null);
+      prisma.unscopedClient.employee.findUnique.mockResolvedValue(null);
+      prisma.unscopedClient.progressEntry.create.mockResolvedValue({
+        id: 'pe-new',
+        subgoalId: 'sg1',
+        appointmentId: 'appt-1',
+        authorId: 'emp-t1',
+      });
+
+      const entry = await service.createProgressEntry(
+        'sg1',
+        {
+          entryDate: '2026-04-01T10:00:00.000Z',
+          appointmentId: 'appt-1',
+          level: 'PROGRESSING' as any,
+          description: 'Session activity',
+          response: 'Engaged well',
+          remarks: 'Continue daily',
+        },
+        'u-dir',
+        RoleKey.DIRECTOR,
+        [],
+      );
+
+      expect(entry.id).toBe('pe-new');
+      expect(prisma.unscopedClient.progressEntry.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            authorId: 'emp-t1',
+            appointmentId: 'appt-1',
+          }),
+        }),
+      );
+    });
+
+    it('updates progress entry and reassigns subgoalId when provided', async () => {
+      prisma.unscopedClient.progressEntry.findUnique.mockResolvedValue({
+        id: 'pe-1',
+        subgoalId: 'sg1',
+        authorId: 'emp-t1',
+        deletedAt: null,
+        subgoal: {
+          goal: {
+            plan: { clientId: 'c1', client: { id: 'c1', branchId: 'b1' } },
+          },
+        },
+      });
+      prisma.unscopedClient.client.findUnique.mockResolvedValue({
+        id: 'c1',
+        branchId: 'b1',
+        deletedAt: null,
+        guardians: [],
+      });
+      prisma.unscopedClient.subgoal.findUnique.mockResolvedValue({
+        id: 'sg2',
+        goal: { plan: { clientId: 'c1' } },
+      });
+      prisma.unscopedClient.progressEntry.update.mockResolvedValue({
+        id: 'pe-1',
+        subgoalId: 'sg2',
+        description: 'Updated activity',
+      });
+
+      const updated = await service.updateProgressEntry(
+        'pe-1',
+        { subgoalId: 'sg2', description: 'Updated activity' },
+        'u-dir',
+        RoleKey.DIRECTOR,
+      );
+
+      expect(updated.subgoalId).toBe('sg2');
+      expect(prisma.unscopedClient.progressEntry.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            subgoalId: 'sg2',
+            description: 'Updated activity',
+          }),
+        }),
+      );
     });
   });
 });

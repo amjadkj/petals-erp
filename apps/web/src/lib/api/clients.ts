@@ -85,12 +85,20 @@ export interface TreatmentPlanItem {
 export interface GoalItem {
   id: string;
   planId: string;
-  domain: string;
+  title?: string;
+  domain?: string;
   term: string;
-  description: string;
+  baseline?: string | null;
+  description?: string | null;
   status: string;
+  targetDate?: string | null;
   authorId?: string;
   authorName?: string;
+  plan?: {
+    id: string;
+    department?: { id: string; name: string };
+    therapist?: { id: string; user: { name: string } };
+  };
   subgoals?: SubgoalItem[];
 }
 
@@ -106,14 +114,45 @@ export interface SubgoalItem {
 export interface ProgressEntryItem {
   id: string;
   subgoalId: string;
+  appointmentId?: string | null;
   entryDate: string;
   score?: number | null;
   level: string;
-  description?: string;
+  description?: string | null;
+  response?: string | null;
   clientResponse?: string | null;
   remarks?: string | null;
   authorId?: string;
   authorName?: string;
+  author?: { id: string; user?: { name: string } };
+  subgoal?: {
+    id: string;
+    description: string;
+    frequency?: string;
+    goal?: {
+      id: string;
+      title?: string;
+      term?: string;
+      description?: string | null;
+      status?: string;
+    };
+  };
+}
+
+export interface ClientSessionItem {
+  id: string;
+  startsAt: string;
+  endsAt: string;
+  status: string;
+  type?: string;
+  cancelReason?: string | null;
+  therapist?: {
+    id: string;
+    designation?: string | null;
+    user?: { name: string };
+    department?: { code: string; name: string } | null;
+  };
+  progressEntries?: ProgressEntryItem[];
 }
 
 export const clientsApi = {
@@ -243,9 +282,15 @@ export const clientsApi = {
       body: JSON.stringify(dto),
     }),
 
+  updateProgressEntry: (entryId: string, dto: Record<string, unknown>) =>
+    fetcher<ApiResponse<ProgressEntryItem>>(`/progress-entries/${entryId}`, {
+      method: 'PUT',
+      body: JSON.stringify(dto),
+    }),
+
   getClientSessions: (id: string, params?: Record<string, string>) => {
     const qs = params ? '?' + new URLSearchParams(params).toString() : '';
-    return fetcher<ApiResponse<unknown[]>>(`/clients/${id}/appointments${qs}`);
+    return fetcher<ApiResponse<ClientSessionItem[]>>(`/clients/${id}/appointments${qs}`);
   },
 
   getClientDocuments: (id: string) =>
