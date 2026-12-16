@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useCallback } from 'react';
+import { useEffect, useRef, useCallback, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { notificationsApi, PaginatedNotificationsResponse } from '@/lib/api/notifications';
 import { useToast } from '@/components/ui/Toast';
@@ -14,12 +14,16 @@ export function useNotificationWatcher() {
   const queryClient = useQueryClient();
   const isInitialLoadRef = useRef(true);
   const seenIdsRef = useRef<Set<string>>(new Set());
+  const hasConnectedOnceRef = useRef(false);
+  const [isSseConnected, setIsSseConnected] = useState(false);
 
-  // Background query cache (15s fallback interval)
+  // SSE-driven cache; only poll (60s) as a fallback if the SSE stream is disconnected
   const { data, isLoading } = useQuery<PaginatedNotificationsResponse>({
     queryKey: ['notifications', 'live'],
     queryFn: () => notificationsApi.getNotifications({ page: 1, pageSize: 20 }),
-    refetchInterval: 15000,
+    staleTime: 60000,
+    refetchInterval: isSseConnected ? false : 60000,
+    refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
   });
 
@@ -47,6 +51,16 @@ export function useNotificationWatcher() {
       const streamUrl = `${BASE_URL}/api/v1/notifications/stream?token=${encodeURIComponent(token)}`;
       try {
         eventSource = new EventSource(streamUrl);
+
+        eventSource.onopen = () => {
+          setIsSseConnected(true);
+          if (hasConnectedOnceRef.current) {
+            // Sync any notifications missed while SSE was disconnected
+            queryClient.invalidateQueries({ queryKey: ['notifications'] });
+          } else {
+            hasConnectedOnceRef.current = true;
+          }
+        };
 
         eventSource.onmessage = (event) => {
           try {
@@ -76,9 +90,11 @@ export function useNotificationWatcher() {
         };
 
         eventSource.onerror = () => {
+          setIsSseConnected(false);
           // EventSource will automatically attempt reconnection
         };
       } catch (err) {
+        setIsSseConnected(false);
         console.warn('[SSE] Could not establish notification stream', err);
       }
     };
@@ -87,6 +103,7 @@ export function useNotificationWatcher() {
 
     return () => {
       active = false;
+      setIsSseConnected(false);
       if (retryTimer) clearTimeout(retryTimer);
       if (eventSource) {
         eventSource.close();

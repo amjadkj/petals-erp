@@ -1,5 +1,6 @@
 import {
   IsEnum,
+  IsIn,
   IsNotEmpty,
   IsObject,
   IsOptional,
@@ -32,5 +33,9 @@ export class SendMessageDto {
   @IsOptional()
   @IsString()
   recipient?: string;
+
+  @IsOptional()
+  @IsIn(['QUEUE', 'REDIRECT'])
+  deliveryMode?: 'QUEUE' | 'REDIRECT';
 }
 

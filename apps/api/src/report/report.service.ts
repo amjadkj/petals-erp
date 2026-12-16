@@ -4,13 +4,17 @@ import {
   ForbiddenException,
   BadRequestException,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import {
+  PlanStatus,
   RoleKey,
   ReportStatus,
 } from '@petals/types';
 import { PrismaService } from '../common/prisma';
 import { CacheService } from '../common/redis';
+import { RequestContext } from '../common/context/request-context';
+import { AccessService } from '../access/access.service';
 import {
   buildOrderBy,
   buildOffsetPagination,
@@ -42,7 +46,54 @@ export class ReportService {
     private readonly prisma: PrismaService,
     private readonly cacheService: CacheService,
     private readonly storage: StorageService,
+    @Optional() private readonly accessService?: AccessService,
   ) {}
+
+  private async getTherapistScope(userId: string): Promise<{ viewAll: boolean; employeeId: string | null }> {
+    if (this.accessService) {
+      return this.accessService.getTherapistClientScope(userId, RequestContext.current()?.roleId);
+    }
+    const emp = await this.prisma.unscopedClient.employee.findUnique({
+      where: { userId },
+      select: { id: true },
+    });
+    return { viewAll: false, employeeId: emp?.id ?? null };
+  }
+
+  private async assertTherapistClientAccess(
+    clientId: string,
+    clientBranchId: string,
+    userId: string,
+    userBranchIds: string[],
+  ): Promise<{ viewAll: boolean; employeeId: string | null }> {
+    if (this.accessService) {
+      return this.accessService.assertTherapistClientAccess(
+        clientId,
+        clientBranchId,
+        userId,
+        userBranchIds,
+        RequestContext.current()?.roleId,
+      );
+    }
+    if (!userBranchIds.includes(clientBranchId)) {
+      throw new ForbiddenException('You do not have access to this client branch');
+    }
+    const emp = await this.prisma.unscopedClient.employee.findUnique({
+      where: { userId },
+      select: { id: true },
+    });
+    if (!emp) {
+      throw new ForbiddenException('Therapist employee profile not found');
+    }
+    const assignedPlan = await this.prisma.unscopedClient.treatmentPlan.findFirst({
+      where: { clientId, therapistId: emp.id, status: PlanStatus.ACTIVE },
+      select: { id: true },
+    });
+    if (!assignedPlan) {
+      throw new ForbiddenException('You do not have access to this client');
+    }
+    return { viewAll: false, employeeId: emp.id };
+  }
 
   // ─────────────────────────────────────────────────────────────
   // 1. CLIENT REPORTS
@@ -66,7 +117,9 @@ export class ReportService {
       throw new NotFoundException(`Client "${clientId}" not found`);
     }
 
-    if (roleKey !== RoleKey.DIRECTOR && !userBranchIds.includes(client.branchId)) {
+    if (roleKey === RoleKey.THERAPIST) {
+      await this.assertTherapistClientAccess(clientId, client.branchId, userId, userBranchIds);
+    } else if (roleKey !== RoleKey.DIRECTOR && !userBranchIds.includes(client.branchId)) {
       throw new ForbiddenException('You do not have access to this client branch');
     }
 
@@ -143,11 +196,30 @@ export class ReportService {
         deletedAt: null,
       };
     } else if (roleKey === RoleKey.THERAPIST) {
-      const emp = await this.prisma.unscopedClient.employee.findUnique({
-        where: { userId },
-      });
-      if (emp && !query.authorId) {
-        where.authorId = emp.id;
+      const { viewAll, employeeId } = await this.getTherapistScope(userId);
+      if (!viewAll) {
+        if (!employeeId || (query.authorId && query.authorId !== employeeId)) {
+          return {
+            data: [],
+            meta: buildOffsetMeta(0, page, pageSize),
+          };
+        }
+        where.authorId = employeeId;
+        where.client = {
+          branchId: { in: userBranchIds },
+          deletedAt: null,
+          plans: {
+            some: {
+              therapistId: employeeId,
+              status: PlanStatus.ACTIVE,
+            },
+          },
+        };
+      } else {
+        where.client = {
+          branchId: { in: userBranchIds },
+          deletedAt: null,
+        };
       }
     } else if (roleKey === RoleKey.MANAGER) {
       where.client = {
@@ -244,12 +316,14 @@ export class ReportService {
       }
       where.sharedWithParent = true;
     } else if (roleKey === RoleKey.THERAPIST) {
-      // Therapists only see their own cases
-      const emp = await this.prisma.unscopedClient.employee.findUnique({
-        where: { userId },
-      });
-      if (emp) {
-        where.authorId = emp.id;
+      const { viewAll, employeeId } = await this.assertTherapistClientAccess(
+        clientId,
+        client.branchId,
+        userId,
+        userBranchIds,
+      );
+      if (!viewAll && employeeId) {
+        where.authorId = employeeId;
       }
     } else if (roleKey === RoleKey.MANAGER) {
       if (!userBranchIds.includes(client.branchId)) {
@@ -303,11 +377,14 @@ export class ReportService {
       }
       where.sharedWithParent = true;
     } else if (roleKey === RoleKey.THERAPIST) {
-      const emp = await this.prisma.unscopedClient.employee.findUnique({
-        where: { userId },
-      });
-      if (emp) {
-        where.authorId = emp.id;
+      const { viewAll, employeeId } = await this.assertTherapistClientAccess(
+        clientId,
+        client.branchId,
+        userId,
+        userBranchIds,
+      );
+      if (!viewAll && employeeId) {
+        where.authorId = employeeId;
       }
     } else if (roleKey === RoleKey.MANAGER) {
       if (!userBranchIds.includes(client.branchId)) {
@@ -367,8 +444,13 @@ export class ReportService {
         throw new ForbiddenException('You do not have access to this report');
       }
     } else if (roleKey === RoleKey.THERAPIST) {
-      const emp = await this.prisma.unscopedClient.employee.findUnique({ where: { userId } });
-      if (emp && report.authorId !== emp.id) {
+      const { viewAll, employeeId } = await this.assertTherapistClientAccess(
+        report.clientId,
+        report.client.branchId,
+        userId,
+        userBranchIds,
+      );
+      if (!viewAll && report.authorId !== employeeId) {
         throw new ForbiddenException('You can only view your own cases');
       }
     } else if (roleKey === RoleKey.MANAGER) {
@@ -530,6 +612,8 @@ export class ReportService {
 
     if (roleKey === RoleKey.MANAGER && !userBranchIds.includes(client.branchId)) {
       throw new ForbiddenException('You do not have access to this branch');
+    } else if (roleKey === RoleKey.THERAPIST) {
+      await this.assertTherapistClientAccess(clientId, client.branchId, _userId, userBranchIds);
     }
 
     const limit = Math.min(query.limit ?? 20, 100);
@@ -714,7 +798,9 @@ export class ReportService {
       throw new NotFoundException(`Client "${clientId}" not found`);
     }
 
-    if (roleKey !== RoleKey.DIRECTOR && !userBranchIds.includes(client.branchId)) {
+    if (roleKey === RoleKey.THERAPIST) {
+      await this.assertTherapistClientAccess(clientId, client.branchId, userId, userBranchIds);
+    } else if (roleKey !== RoleKey.DIRECTOR && !userBranchIds.includes(client.branchId)) {
       throw new ForbiddenException('You do not have access to this client branch');
     }
 
@@ -751,7 +837,9 @@ export class ReportService {
       throw new NotFoundException(`Client "${clientId}" not found`);
     }
 
-    if (roleKey !== RoleKey.DIRECTOR && !userBranchIds.includes(client.branchId)) {
+    if (roleKey === RoleKey.THERAPIST) {
+      await this.assertTherapistClientAccess(clientId, client.branchId, userId, userBranchIds);
+    } else if (roleKey !== RoleKey.DIRECTOR && !userBranchIds.includes(client.branchId)) {
       throw new ForbiddenException('You do not have access to this client branch');
     }
 
@@ -802,6 +890,8 @@ export class ReportService {
         throw new ForbiddenException('You do not have access to this client');
       }
       where.sharedWithParent = true;
+    } else if (roleKey === RoleKey.THERAPIST) {
+      await this.assertTherapistClientAccess(clientId, client.branchId, userId, userBranchIds);
     } else if (roleKey === RoleKey.MANAGER) {
       if (!userBranchIds.includes(client.branchId)) {
         throw new ForbiddenException('You do not have access to this client branch');
@@ -854,6 +944,8 @@ export class ReportService {
       if (!cg) {
         throw new ForbiddenException('You do not have access to this document');
       }
+    } else if (roleKey === RoleKey.THERAPIST) {
+      await this.assertTherapistClientAccess(doc.clientId, doc.client.branchId, userId, userBranchIds);
     } else if (roleKey === RoleKey.MANAGER) {
       if (!userBranchIds.includes(doc.client.branchId)) {
         throw new ForbiddenException('You do not have access to this branch');

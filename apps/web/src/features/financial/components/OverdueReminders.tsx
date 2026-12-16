@@ -26,8 +26,8 @@ export function OverdueReminders({ accounts }: OverdueRemindersProps) {
       await communicationApi.sendMessage({
         clientId: account.clientId,
         channel: CommunicationChannel.WHATSAPP,
-        templateId: 'PAYMENT_DUE',
-        message: `Dear parent, payment of ${formatINR(account.amount)} for ${account.clientName} is due.`,
+        customMessage: `Dear parent, payment of ${formatINR(account.amount)} for ${account.clientName} is due.`,
+        deliveryMode: 'REDIRECT',
       });
 
       setSentIds((prev) => new Set(prev).add(account.id));

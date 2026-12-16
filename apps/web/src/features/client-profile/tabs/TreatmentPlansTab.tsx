@@ -10,6 +10,7 @@ import {
   Modal,
   Input,
   Select,
+  DeleteConfirmDialog,
 } from '@/components/ui';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { TreatmentPlanItem, clientsApi } from '@/lib/api/clients';
@@ -85,11 +86,18 @@ export function TreatmentPlansTab({
     }
   };
 
-  const handleDeletePlan = async (planId: string) => {
-    if (!window.confirm('Are you sure you want to cancel/delete this treatment plan?')) return;
+  const [deletingPlanId, setDeletingPlanId] = useState<string | null>(null);
+
+  const handleDeletePlan = (planId: string) => {
+    setDeletingPlanId(planId);
+  };
+
+  const handleConfirmDeletePlan = async () => {
+    if (!deletingPlanId) return;
     try {
-      await clientsApi.deleteTreatmentPlan(planId);
+      await clientsApi.deleteTreatmentPlan(deletingPlanId);
       showToast('Treatment plan deleted successfully', 'success');
+      setDeletingPlanId(null);
       onRefresh();
     } catch (err: any) {
       showToast(err?.message || 'Failed to delete plan', 'error');
@@ -367,6 +375,14 @@ export function TreatmentPlansTab({
         onSuccess={onRefresh}
         departments={departments}
         therapists={therapists}
+      />
+
+      <DeleteConfirmDialog
+        isOpen={!!deletingPlanId}
+        onClose={() => setDeletingPlanId(null)}
+        onConfirm={handleConfirmDeletePlan}
+        title="Delete Treatment Plan"
+        description="Are you sure you want to cancel/delete this treatment plan? This action cannot be undone."
       />
     </div>
   );

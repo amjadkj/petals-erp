@@ -221,24 +221,38 @@ export class CommunicationService {
     let formattedMessage = dto.customMessage;
 
     if (dto.channel === CommunicationChannel.WHATSAPP) {
-      if (!guardian.whatsappConsent) {
+      const isRedirect = dto.deliveryMode === 'REDIRECT';
+      if (!isRedirect && !guardian.whatsappConsent) {
         throw new BadRequestException('Guardian has not consented to WhatsApp messages');
       }
-      recipient = recipient || guardian.whatsappNo || guardian.user.phone || '';
+      recipient = recipient || guardian.whatsappNo || guardian.user?.phone || '';
       if (!recipient) {
         throw new BadRequestException('No WhatsApp contact number available for guardian');
       }
 
-      if (!dto.templateId) {
-        throw new BadRequestException('Template ID is required for WhatsApp messages');
-      }
+      if (isRedirect) {
+        if (dto.templateId) {
+          const template = await this.findTemplateById(dto.templateId);
+          if (template.status !== TemplateStatus.APPROVED) {
+            throw new BadRequestException('Only approved templates can be used to send WhatsApp messages.');
+          }
+          templateName = template.name;
+          formattedMessage = this.renderTemplateBody(template.body, dto.parameters);
+        } else if (!formattedMessage?.trim()) {
+          throw new BadRequestException('Message text or template ID is required');
+        }
+      } else {
+        if (!dto.templateId) {
+          throw new BadRequestException('Template ID is required for WhatsApp messages');
+        }
 
-      const template = await this.findTemplateById(dto.templateId);
-      if (template.status !== TemplateStatus.APPROVED) {
-        throw new BadRequestException('Only approved templates can be used to send WhatsApp messages.');
+        const template = await this.findTemplateById(dto.templateId);
+        if (template.status !== TemplateStatus.APPROVED) {
+          throw new BadRequestException('Only approved templates can be used to send WhatsApp messages.');
+        }
+        templateName = template.name;
+        formattedMessage = this.renderTemplateBody(template.body, dto.parameters);
       }
-      templateName = template.name;
-      formattedMessage = this.renderTemplateBody(template.body, dto.parameters);
     } else if (dto.channel === CommunicationChannel.EMAIL) {
       if (!guardian.emailConsent) {
         throw new BadRequestException('Guardian has not consented to email messages');
@@ -252,7 +266,10 @@ export class CommunicationService {
     // 4. Branch daily cap check & increment
     await this.checkAndIncrementBranchCap(client.branchId, 1);
 
-    // 5. Create CommunicationLog in QUEUED status
+    // 5. Create CommunicationLog (SENT immediately for manual wa.me redirects; QUEUED otherwise)
+    const isWhatsAppRedirect =
+      dto.channel === CommunicationChannel.WHATSAPP && dto.deliveryMode === 'REDIRECT';
+
     const log = await this.prisma.unscopedClient.communicationLog.create({
       data: {
         clientId: client.id,
@@ -261,20 +278,23 @@ export class CommunicationService {
         channel: dto.channel,
         recipient: recipient!,
         message: formattedMessage,
-        status: MessageStatus.QUEUED,
+        status: isWhatsAppRedirect ? MessageStatus.SENT : MessageStatus.QUEUED,
+        providerRef: isWhatsAppRedirect ? 'wa.me' : undefined,
       },
     });
 
-    // 6. Enqueue to background worker
-    await this.queueService.addJob({
-      logId: log.id,
-      clientId: client.id,
-      channel: dto.channel,
-      recipient: recipient!,
-      templateName,
-      parameters: dto.parameters,
-      message: formattedMessage,
-    });
+    // 6. Enqueue to background worker only when not using manual wa.me redirect
+    if (!isWhatsAppRedirect) {
+      await this.queueService.addJob({
+        logId: log.id,
+        clientId: client.id,
+        channel: dto.channel,
+        recipient: recipient!,
+        templateName,
+        parameters: dto.parameters,
+        message: formattedMessage,
+      });
+    }
 
     return log;
   }

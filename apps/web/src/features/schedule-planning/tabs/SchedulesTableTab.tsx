@@ -1,7 +1,7 @@
 'use client';
 
-import React from 'react';
-import { StatusChip, useToast } from '@/components/ui';
+import React, { useState } from 'react';
+import { StatusChip, DeleteConfirmDialog, useToast } from '@/components/ui';
 import { RecurringScheduleRow } from '../types';
 import { getInitials, getAvatarColorClass } from '@/lib/utils';
 import { Pause, Play, Ban, Repeat } from 'lucide-react';
@@ -20,9 +20,16 @@ export function SchedulesTableTab({ schedules, onRefresh }: SchedulesTableTabPro
     onRefresh();
   };
 
+  const [endingSchedule, setEndingSchedule] = useState<RecurringScheduleRow | null>(null);
+
   const handleEndSchedule = (schedule: RecurringScheduleRow) => {
-    if (!window.confirm(`Are you sure you want to end recurring schedule for ${schedule.clientName}?`)) return;
-    showToast(`Recurring schedule ended for ${schedule.clientName}.`, 'success');
+    setEndingSchedule(schedule);
+  };
+
+  const handleConfirmEndSchedule = () => {
+    if (!endingSchedule) return;
+    showToast(`Recurring schedule ended for ${endingSchedule.clientName}.`, 'success');
+    setEndingSchedule(null);
     onRefresh();
   };
 
@@ -186,6 +193,20 @@ export function SchedulesTableTab({ schedules, onRefresh }: SchedulesTableTabPro
           </div>
         </>
       )}
+
+      <DeleteConfirmDialog
+        isOpen={!!endingSchedule}
+        onClose={() => setEndingSchedule(null)}
+        onConfirm={handleConfirmEndSchedule}
+        title="End Recurring Schedule"
+        confirmText="End Schedule"
+        description={
+          <>
+            Are you sure you want to end recurring schedule for{' '}
+            <strong className="text-ink font-semibold">{endingSchedule?.clientName}</strong>?
+          </>
+        }
+      />
     </div>
   );
 }

@@ -56,10 +56,10 @@ export interface SendMessagePayload {
   clientId: string;
   channel: CommunicationChannel;
   templateId?: string;
-  message?: string;
-  recipientPhone?: string;
-  recipientEmail?: string;
-  variables?: Record<string, string>;
+  parameters?: Record<string, string>;
+  customMessage?: string;
+  recipient?: string;
+  deliveryMode?: 'QUEUE' | 'REDIRECT';
 }
 
 export interface SendBulkPayload {

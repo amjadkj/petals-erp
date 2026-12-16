@@ -14,13 +14,51 @@ import {
 import type { CommunicationTemplateDto } from '../types';
 import type { ClientDto } from '@petals/types';
 import { communicationApi } from '@/lib/api/communication';
+import { buildWhatsAppUrl, formatWhatsAppPhone } from '@/lib/whatsapp';
 import {
   MessageSquare,
   Mail,
   AlertCircle,
   CheckCircle2,
   PhoneForwarded,
+  ExternalLink,
 } from 'lucide-react';
+
+interface ResolvedGuardianContact {
+  name: string;
+  relation: string;
+  phone: string;
+  email: string;
+  whatsappConsent: boolean;
+}
+
+function resolveClientGuardian(client: any): ResolvedGuardianContact | null {
+  if (!client) return null;
+  if (Array.isArray(client.guardians) && client.guardians.length > 0) {
+    const primary =
+      client.guardians.find((g: any) => g.isPrimary) || client.guardians[0];
+    if (primary?.guardian) {
+      return {
+        name: primary.guardian.name || 'Guardian',
+        relation: primary.relation || 'Guardian',
+        phone:
+          primary.guardian.whatsappNo || primary.guardian.user?.phone || '',
+        email: primary.guardian.user?.email || '',
+        whatsappConsent: Boolean(primary.guardian.whatsappConsent),
+      };
+    }
+  }
+  if (client.primaryGuardian) {
+    return {
+      name: client.primaryGuardian.name || 'Guardian',
+      relation: client.primaryGuardian.relation || 'Guardian',
+      phone: client.primaryGuardian.phone || '',
+      email: client.primaryGuardian.email || '',
+      whatsappConsent: true,
+    };
+  }
+  return null;
+}
 
 interface NewMessageModalProps {
   isOpen: boolean;
@@ -43,6 +81,7 @@ export function NewMessageModal({
   );
   const [templateId, setTemplateId] = useState('');
   const [customMessage, setCustomMessage] = useState('');
+  const [recipientInput, setRecipientInput] = useState('');
   const [varChildName, setVarChildName] = useState('');
   const [varDate, setVarDate] = useState('');
   const [varAmount, setVarAmount] = useState('');
@@ -56,10 +95,15 @@ export function NewMessageModal({
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Selected client
+  // Selected client & guardian contact
   const selectedClient = useMemo(() => {
     return clients.find((c) => c.id === clientId);
   }, [clients, clientId]);
+
+  const resolvedGuardian = useMemo(
+    () => resolveClientGuardian(selectedClient),
+    [selectedClient],
+  );
 
   // Approved templates only
   const approvedTemplates = useMemo(() => {
@@ -71,14 +115,20 @@ export function NewMessageModal({
     return approvedTemplates.find((t) => t.id === templateId);
   }, [approvedTemplates, templateId]);
 
-  // Pre-fill variables when client selected
+  // Pre-fill variables & recipient when client selected
   const handleClientChange = (id: string) => {
     setClientId(id);
     const c = clients.find((item) => item.id === id);
+    const guardian = resolveClientGuardian(c);
     if (c) {
       setVarChildName(c.name);
       setVarDate(new Date().toLocaleDateString('en-GB'));
     }
+    setRecipientInput(
+      channel === CommunicationChannel.EMAIL
+        ? guardian?.email || ''
+        : guardian?.phone || '',
+    );
   };
 
   // Preview generated text
@@ -93,22 +143,9 @@ export function NewMessageModal({
     return customMessage;
   }, [selectedTemplate, customMessage, varChildName, varDate, varAmount]);
 
-  // Check consent
-  const hasWhatsAppConsent = true; // In production read from guardian consent flags
+  const hasWhatsAppConsent = resolvedGuardian?.whatsappConsent ?? true;
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!clientId) {
-      setError('Please select a client recipient');
-      return;
-    }
-
-    if (channel === CommunicationChannel.WHATSAPP && !hasWhatsAppConsent) {
-      setError('Client guardian has not consented to WhatsApp messages');
-      return;
-    }
-
-    // Clinical keyword check (server rejects clinical details)
+  const validateClinicalKeywords = (): boolean => {
     const lower = previewMessage.toLowerCase();
     const clinicalKeywords = [
       'diagnosis',
@@ -123,31 +160,100 @@ export function NewMessageModal({
         setError(
           `Clinical detail detected ("${kw}"). Regulated medical and clinical evaluations cannot be sent via notification channels. Use the formal Reports module.`,
         );
-        return;
+        return false;
       }
     }
+    return true;
+  };
+
+  const executeSend = async (deliveryMode: 'REDIRECT' | 'QUEUE') => {
+    if (!clientId) {
+      setError('Please select a client recipient');
+      return;
+    }
+
+    if (isCallMode) {
+      try {
+        setIsSending(true);
+        setError(null);
+        await communicationApi.createCallLog(clientId, {
+          outcome: callOutcome,
+          notes: callNotes,
+          durationSeconds: parseInt(callDuration, 10) || 0,
+          contactNumber: recipientInput || resolvedGuardian?.phone || undefined,
+        });
+        onClose();
+        onSuccess?.();
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : 'Failed to save call log');
+      } finally {
+        setIsSending(false);
+      }
+      return;
+    }
+
+    if (
+      channel === CommunicationChannel.WHATSAPP &&
+      deliveryMode === 'QUEUE' &&
+      !hasWhatsAppConsent
+    ) {
+      setError('Client guardian has not consented to automated WhatsApp messages. Use "Open in WhatsApp & Log" for manual reminders.');
+      return;
+    }
+
+    const targetRecipient =
+      recipientInput.trim() ||
+      (channel === CommunicationChannel.EMAIL
+        ? resolvedGuardian?.email
+        : resolvedGuardian?.phone) ||
+      '';
+
+    if (channel === CommunicationChannel.WHATSAPP && !targetRecipient) {
+      setError('Guardian phone / WhatsApp number is required');
+      return;
+    }
+
+    if (!previewMessage.trim()) {
+      setError('Please select a template or enter a message');
+      return;
+    }
+
+    if (!validateClinicalKeywords()) return;
 
     try {
       setIsSending(true);
       setError(null);
 
-      if (isCallMode) {
-        await communicationApi.createCallLog(clientId, {
-          outcome: callOutcome,
-          notes: callNotes,
-          durationSeconds: parseInt(callDuration, 10) || 0,
-          contactNumber: selectedClient?.primaryGuardian?.phone,
-        });
-      } else {
-        await communicationApi.sendMessage({
-          clientId,
-          channel,
-          templateId: templateId || undefined,
-          message: previewMessage,
-          recipientPhone: selectedClient?.primaryGuardian?.phone,
-          recipientEmail: selectedClient?.primaryGuardian?.email ?? undefined,
-        });
+      if (channel === CommunicationChannel.WHATSAPP && deliveryMode === 'REDIRECT') {
+        const normalized = formatWhatsAppPhone(targetRecipient);
+        if (!normalized) {
+          setError('Please enter a valid guardian phone number');
+          setIsSending(false);
+          return;
+        }
+        window.open(
+          buildWhatsAppUrl(targetRecipient, previewMessage),
+          '_blank',
+          'noopener,noreferrer',
+        );
       }
+
+      await communicationApi.sendMessage({
+        clientId,
+        channel,
+        templateId: templateId || undefined,
+        customMessage: templateId ? undefined : previewMessage,
+        parameters: templateId
+          ? {
+              '1': varChildName,
+              '2': varDate,
+              ...(varAmount ? { '3': varAmount } : {}),
+            }
+          : undefined,
+        recipient: targetRecipient || undefined,
+        deliveryMode:
+          channel === CommunicationChannel.WHATSAPP ? deliveryMode : undefined,
+      });
 
       onClose();
       onSuccess?.();
@@ -159,12 +265,20 @@ export function NewMessageModal({
     }
   };
 
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await executeSend('REDIRECT');
+  };
+
   const clientOptions = [
     { value: '', label: 'Select client...' },
-    ...clients.map((c) => ({
-      value: c.id,
-      label: `${c.name} (${c.primaryGuardian?.name ?? 'Guardian'} • ${c.clientCode})`,
-    })),
+    ...clients.map((c: any) => {
+      const g = resolveClientGuardian(c);
+      return {
+        value: c.id,
+        label: `${c.name} (${g?.name ?? 'Guardian'} • ${c.clientCode})`,
+      };
+    }),
   ];
 
   return (
@@ -215,14 +329,38 @@ export function NewMessageModal({
           options={clientOptions}
         />
 
-        {selectedClient?.primaryGuardian && (
-          <div className="p-2.5 bg-gray-50 rounded-btn text-xs text-gray-600 flex items-center justify-between">
-            <span>
-              Guardian: <strong>{selectedClient.primaryGuardian.name}</strong> ({selectedClient.primaryGuardian.relation})
-            </span>
-            <span className="font-mono">{selectedClient.primaryGuardian.phone}</span>
+        {resolvedGuardian && (
+          <div className="p-2.5 bg-gray-50 rounded-btn text-xs text-gray-600 space-y-1">
+            <div className="flex items-center justify-between">
+              <span>
+                Guardian: <strong>{resolvedGuardian.name}</strong> ({resolvedGuardian.relation})
+              </span>
+              <span className="font-mono">
+                {resolvedGuardian.phone || resolvedGuardian.email || 'No phone on file'}
+              </span>
+            </div>
+            {channel === CommunicationChannel.WHATSAPP && !resolvedGuardian.whatsappConsent && (
+              <p className="text-[11px] text-amber-700">
+                Note: Guardian WhatsApp consent flag is off; manual WhatsApp redirect is still allowed.
+              </p>
+            )}
           </div>
         )}
+
+        <Input
+          label={
+            channel === CommunicationChannel.EMAIL && !isCallMode
+              ? 'Guardian Email'
+              : 'Guardian Phone / WhatsApp Number'
+          }
+          value={recipientInput}
+          onChange={(e) => setRecipientInput(e.target.value)}
+          placeholder={
+            channel === CommunicationChannel.EMAIL && !isCallMode
+              ? 'guardian@example.com'
+              : '+91 98765 43210'
+          }
+        />
 
         {/* Call Mode Form */}
         {isCallMode ? (
@@ -271,7 +409,10 @@ export function NewMessageModal({
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() => setChannel(CommunicationChannel.WHATSAPP)}
+                  onClick={() => {
+                    setChannel(CommunicationChannel.WHATSAPP);
+                    if (resolvedGuardian?.phone) setRecipientInput(resolvedGuardian.phone);
+                  }}
                   className={`p-2.5 rounded-btn border text-xs font-medium flex items-center justify-center gap-2 transition-all ${
                     channel === CommunicationChannel.WHATSAPP
                       ? 'border-success bg-success-bg/40 text-success ring-1 ring-success'
@@ -284,7 +425,10 @@ export function NewMessageModal({
 
                 <button
                   type="button"
-                  onClick={() => setChannel(CommunicationChannel.EMAIL)}
+                  onClick={() => {
+                    setChannel(CommunicationChannel.EMAIL);
+                    if (resolvedGuardian?.email) setRecipientInput(resolvedGuardian.email);
+                  }}
                   className={`p-2.5 rounded-btn border text-xs font-medium flex items-center justify-center gap-2 transition-all ${
                     channel === CommunicationChannel.EMAIL
                       ? 'border-purple-600 bg-purple-50 text-purple-600 ring-1 ring-purple-200'
@@ -373,7 +517,7 @@ export function NewMessageModal({
         )}
 
         {/* Footer actions */}
-        <div className="flex items-center justify-end gap-3 pt-3 border-t border-gray-100">
+        <div className="flex flex-wrap items-center justify-end gap-2.5 pt-3 border-t border-gray-100">
           <Button
             type="button"
             variant="outline"
@@ -382,12 +526,31 @@ export function NewMessageModal({
           >
             Cancel
           </Button>
+          {!isCallMode &&
+            channel === CommunicationChannel.WHATSAPP &&
+            selectedTemplate && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isSending}
+                onClick={() => executeSend('QUEUE')}
+              >
+                Send via Queue
+              </Button>
+            )}
           <Button type="submit" variant="primary" disabled={isSending}>
-            {isSending
-              ? 'Sending...'
-              : isCallMode
-              ? 'Save Call Log'
-              : 'Send Message'}
+            {isSending ? (
+              'Sending...'
+            ) : isCallMode ? (
+              'Save Call Log'
+            ) : channel === CommunicationChannel.WHATSAPP ? (
+              <span className="inline-flex items-center gap-1.5">
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Open in WhatsApp &amp; Log</span>
+              </span>
+            ) : (
+              'Send Message'
+            )}
           </Button>
         </div>
       </form>

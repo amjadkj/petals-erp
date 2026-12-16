@@ -18,6 +18,7 @@ describe('ClinicalService', () => {
       },
       employee: {
         findUnique: jest.fn(),
+        create: jest.fn(),
       },
       assessment: {
         findMany: jest.fn(),
@@ -131,30 +132,17 @@ describe('ClinicalService', () => {
       ).rejects.toThrow(ForbiddenException);
     });
 
-    it('allows Therapist access via shared-client branch match', async () => {
-      prisma.unscopedClient.client.findUnique.mockResolvedValue({
-        id: 'c1',
-        branchId: 'b1',
-        deletedAt: null,
-        guardians: [],
-      });
-
-      const client = await service.checkClientReadAccess('c1', 'u-therapist', RoleKey.THERAPIST, ['b1']);
-      expect(client.id).toBe('c1');
-    });
-
-    it('allows Therapist access via assigned treatment plan on different branch', async () => {
+    it('blocks Therapist access to client in an unassigned branch', async () => {
       prisma.unscopedClient.client.findUnique.mockResolvedValue({
         id: 'c1',
         branchId: 'b2',
         deletedAt: null,
         guardians: [],
       });
-      prisma.unscopedClient.employee.findUnique.mockResolvedValue({ id: 'emp-1', userId: 'u-therapist' });
-      prisma.unscopedClient.treatmentPlan.findFirst.mockResolvedValue({ id: 'tp-1' });
 
-      const client = await service.checkClientReadAccess('c1', 'u-therapist', RoleKey.THERAPIST, ['b1']);
-      expect(client.id).toBe('c1');
+      await expect(
+        service.checkClientReadAccess('c1', 'u-therapist', RoleKey.THERAPIST, ['b1']),
+      ).rejects.toThrow(ForbiddenException);
     });
   });
 
@@ -447,6 +435,72 @@ describe('ClinicalService', () => {
           }),
         }),
       );
+    });
+  });
+
+  describe('Therapist Assigned Client Access Check', () => {
+    it('blocks therapist from reading clinical records of an unassigned client in the same branch', async () => {
+      prisma.unscopedClient.client.findUnique.mockResolvedValue({
+        id: 'c-other',
+        branchId: 'b1',
+        deletedAt: null,
+        guardians: [],
+      });
+      prisma.unscopedClient.employee.findUnique.mockResolvedValue({ id: 'emp-t1' });
+      prisma.unscopedClient.treatmentPlan.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.checkClientReadAccess('c-other', 'u-t1', RoleKey.THERAPIST, ['b1']),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('allows therapist to read clinical records when client has an ACTIVE treatment plan with them', async () => {
+      prisma.unscopedClient.client.findUnique.mockResolvedValue({
+        id: 'c-assigned',
+        branchId: 'b1',
+        deletedAt: null,
+        guardians: [],
+      });
+      prisma.unscopedClient.employee.findUnique.mockResolvedValue({ id: 'emp-t1' });
+      prisma.unscopedClient.treatmentPlan.findFirst.mockResolvedValue({ id: 'tp-1' });
+
+      const client = await service.checkClientReadAccess('c-assigned', 'u-t1', RoleKey.THERAPIST, ['b1']);
+      expect(client.id).toBe('c-assigned');
+    });
+
+    it('auto-provisions an employee profile when Director creates an assessment without one', async () => {
+      prisma.unscopedClient.client.findUnique.mockResolvedValue({
+        id: 'c1',
+        branchId: 'b1',
+        deletedAt: null,
+        guardians: [],
+      });
+      prisma.unscopedClient.employee.findUnique.mockResolvedValue(null);
+      prisma.unscopedClient.employee.create.mockResolvedValue({
+        id: 'emp-dir-auto',
+        userId: 'u-dir-1234',
+      });
+      prisma.unscopedClient.assessment.create.mockResolvedValue({
+        id: 'a-new',
+        clientId: 'c1',
+        assessorId: 'emp-dir-auto',
+      });
+
+      const created = await service.createAssessment(
+        'c1',
+        { assessedOn: '2026-12-16', tool: 'Sensory Profile 2' },
+        'u-dir-1234',
+        RoleKey.DIRECTOR,
+        [],
+      );
+
+      expect(created.assessorId).toBe('emp-dir-auto');
+      expect(prisma.unscopedClient.employee.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          userId: 'u-dir-1234',
+          designation: 'Director',
+        }),
+      });
     });
   });
 });

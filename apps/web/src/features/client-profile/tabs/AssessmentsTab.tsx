@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Button, ProgressBar, useToast } from '@/components/ui';
+import { Button, ProgressBar, DeleteConfirmDialog, useToast } from '@/components/ui';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { AssessmentItem, clientsApi } from '@/lib/api/clients';
 import { AddAssessmentModal } from '../modals/AddAssessmentModal';
@@ -23,12 +23,14 @@ export function AssessmentsTab({
 }: AssessmentsTabProps) {
   const { showToast } = useToast();
   const [isAddOpen, setIsAddOpen] = useState(false);
+  const [deletingAssessment, setDeletingAssessment] = useState<AssessmentItem | null>(null);
 
-  const handleDelete = async (assessmentId: string) => {
-    if (!window.confirm('Are you sure you want to delete this assessment record?')) return;
+  const handleConfirmDelete = async () => {
+    if (!deletingAssessment) return;
     try {
-      await clientsApi.deleteAssessment(assessmentId);
+      await clientsApi.deleteAssessment(deletingAssessment.id);
       showToast('Assessment deleted', 'success');
+      setDeletingAssessment(null);
       onRefresh();
     } catch (err: any) {
       showToast(err?.message || 'Failed to delete assessment', 'error');
@@ -122,7 +124,7 @@ export function AssessmentsTab({
                   {role === RoleKey.DIRECTOR && (
                     <button
                       type="button"
-                      onClick={() => handleDelete(item.id)}
+                      onClick={() => setDeletingAssessment(item)}
                       className="p-1.5 text-gray-400 hover:text-danger rounded-btn hover:bg-danger-bg transition-colors"
                       title="Delete assessment"
                     >
@@ -184,6 +186,14 @@ export function AssessmentsTab({
         onClose={() => setIsAddOpen(false)}
         clientId={clientId}
         onSuccess={onRefresh}
+      />
+
+      <DeleteConfirmDialog
+        isOpen={!!deletingAssessment}
+        onClose={() => setDeletingAssessment(null)}
+        onConfirm={handleConfirmDelete}
+        title="Delete Assessment"
+        itemName={deletingAssessment?.tool || 'this assessment record'}
       />
     </div>
   );

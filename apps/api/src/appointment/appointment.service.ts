@@ -5,6 +5,7 @@ import {
   ForbiddenException,
   BadRequestException,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
@@ -19,6 +20,8 @@ import {
 } from '@petals/types';
 import { PrismaService } from '../common/prisma';
 import { CacheService } from '../common/redis';
+import { RequestContext } from '../common/context/request-context';
+import { AccessService } from '../access/access.service';
 import { FinanceService } from '../finance/finance.service';
 import { RecordPaymentDto } from '../finance/dto';
 import { buildCursorPagination, buildCursorMeta } from '../common/pagination';
@@ -42,6 +45,7 @@ export class AppointmentService {
     private readonly prisma: PrismaService,
     private readonly cacheService: CacheService,
     private readonly financeService: FinanceService,
+    @Optional() private readonly accessService?: AccessService,
   ) {}
 
   // ─────────────────────────────────────────────────────────────
@@ -175,9 +179,30 @@ export class AppointmentService {
         id: true,
         branchId: true,
         clientId: true,
-        client: { select: { id: true, name: true } },
+        client: {
+          select: {
+            id: true,
+            name: true,
+            clientCode: true,
+            guardians: {
+              select: {
+                isPrimary: true,
+                relation: true,
+                guardian: {
+                  select: {
+                    id: true,
+                    name: true,
+                    whatsappNo: true,
+                    whatsappConsent: true,
+                    user: { select: { phone: true, email: true } },
+                  },
+                },
+              },
+            },
+          },
+        },
         leadId: true,
-        lead: { select: { id: true, name: true } },
+        lead: { select: { id: true, name: true, contact: true } },
         type: true,
         therapistId: true,
         therapist: {
@@ -238,8 +263,24 @@ export class AppointmentService {
         branchId: appt.branchId,
         clientId: appt.clientId,
         clientName: appt.client?.name || appt.lead?.name || '',
+        clientCode: appt.client?.clientCode || null,
+        client: appt.client
+          ? {
+              id: appt.client.id,
+              name: appt.client.name,
+              clientCode: appt.client.clientCode,
+              guardians: appt.client.guardians,
+            }
+          : null,
         leadId: appt.leadId,
         leadName: appt.lead?.name || null,
+        lead: appt.lead
+          ? {
+              id: appt.lead.id,
+              name: appt.lead.name,
+              contact: appt.lead.contact,
+            }
+          : null,
         type: appt.type,
         therapistId: appt.therapistId,
         therapistName: appt.therapist?.user?.name || '',
@@ -910,6 +951,9 @@ export class AppointmentService {
     roleKey: RoleKey,
     userBranchIds: string[],
   ) {
+    let therapistScopeEmployeeId: string | null = null;
+    let therapistViewAll = false;
+
     // Role check: parent can only see their own children
     if (roleKey === RoleKey.PARENT) {
       const cg = await this.prisma.unscopedClient.clientGuardian.findFirst({
@@ -926,6 +970,42 @@ export class AppointmentService {
       if (!client || !userBranchIds.includes(client.branchId)) {
         throw new ForbiddenException('You do not have access to this client');
       }
+    } else if (roleKey === RoleKey.THERAPIST) {
+      const client = await this.prisma.unscopedClient.client.findUnique({
+        where: { id: clientId },
+        select: { id: true, branchId: true, deletedAt: true },
+      });
+      if (!client || client.deletedAt) {
+        throw new NotFoundException(`Client "${clientId}" not found`);
+      }
+
+      if (this.accessService) {
+        const scope = await this.accessService.assertTherapistClientAccess(
+          clientId,
+          client.branchId,
+          userId,
+          userBranchIds,
+          RequestContext.current()?.roleId,
+        );
+        therapistViewAll = scope.viewAll;
+        therapistScopeEmployeeId = scope.employeeId;
+      } else {
+        if (!userBranchIds.includes(client.branchId)) {
+          throw new ForbiddenException('You do not have access to this client');
+        }
+        const emp = await this.getEmployeeForUser(userId);
+        if (!emp) {
+          throw new ForbiddenException('Therapist employee profile not found');
+        }
+        const assignedPlan = await this.prisma.unscopedClient.treatmentPlan.findFirst({
+          where: { clientId, therapistId: emp.id, status: PlanStatus.ACTIVE },
+          select: { id: true },
+        });
+        if (!assignedPlan) {
+          throw new ForbiddenException('You do not have access to this client');
+        }
+        therapistScopeEmployeeId = emp.id;
+      }
     }
 
     const limit = Math.min(query.limit ?? 20, 50);
@@ -935,11 +1015,8 @@ export class AppointmentService {
       clientId,
     };
 
-    if (roleKey === RoleKey.THERAPIST) {
-      const emp = await this.getEmployeeForUser(userId);
-      if (emp) {
-        where.therapistId = emp.id;
-      }
+    if (roleKey === RoleKey.THERAPIST && !therapistViewAll && therapistScopeEmployeeId) {
+      where.therapistId = therapistScopeEmployeeId;
     }
 
     const appointments = await this.prisma.unscopedClient.appointment.findMany({

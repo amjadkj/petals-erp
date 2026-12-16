@@ -1,5 +1,5 @@
 import { ForbiddenException } from '@nestjs/common';
-import { AppointmentStatus, RoleKey } from '@petals/types';
+import { AppointmentStatus, PlanStatus, RoleKey } from '@petals/types';
 import { ClientService } from './client.service';
 
 describe('ClientService', () => {
@@ -50,6 +50,8 @@ describe('ClientService', () => {
 
     mockAccessService = {
       resolvePermission: jest.fn().mockResolvedValue({ allowed: true }),
+      getTherapistClientScope: jest.fn().mockResolvedValue({ viewAll: false, employeeId: 'emp-1' }),
+      assertTherapistClientAccess: jest.fn().mockResolvedValue({ viewAll: false, employeeId: 'emp-1' }),
     };
 
     mockVersionService = {
@@ -134,6 +136,81 @@ describe('ClientService', () => {
 
       expect(res.data[0].scheduledSessionsCount).toBe(5);
       expect(res.data[0].attendedSessionsCount).toBe(3);
+    });
+
+    it('should scope THERAPIST client list to ACTIVE treatment plans only', async () => {
+      mockAccessService.getTherapistClientScope.mockResolvedValue({
+        viewAll: false,
+        employeeId: 'emp-t1',
+      });
+      mockPrisma.unscopedClient.client.findMany.mockResolvedValue([]);
+      mockPrisma.unscopedClient.client.count.mockResolvedValue(0);
+
+      await service.findAll(
+        { page: 1, pageSize: 20, departmentId: 'dept-1' },
+        'therapist-user-1',
+        'therapist-role-id',
+        RoleKey.THERAPIST,
+        ['b-1'],
+      );
+
+      expect(mockPrisma.unscopedClient.client.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            deletedAt: null,
+            branchId: { in: ['b-1'] },
+            AND: [
+              { plans: { some: { therapistId: 'emp-t1', status: PlanStatus.ACTIVE } } },
+              { plans: { some: { departmentId: 'dept-1', status: PlanStatus.ACTIVE } } },
+            ],
+          }),
+        }),
+      );
+    });
+
+    it('should return empty list for THERAPIST without an employee profile when VIEW_ALL is false', async () => {
+      mockAccessService.getTherapistClientScope.mockResolvedValue({
+        viewAll: false,
+        employeeId: null,
+      });
+
+      const res = await service.findAll(
+        { page: 1, pageSize: 20 },
+        'therapist-user-no-emp',
+        'therapist-role-id',
+        RoleKey.THERAPIST,
+        ['b-1'],
+      );
+
+      expect(res.data).toEqual([]);
+      expect(res.meta.total).toBe(0);
+      expect(mockPrisma.unscopedClient.client.findMany).not.toHaveBeenCalled();
+    });
+
+    it('should return all branch clients for THERAPIST when CLIENTS.VIEW_ALL is enabled', async () => {
+      mockAccessService.getTherapistClientScope.mockResolvedValue({
+        viewAll: true,
+        employeeId: null,
+      });
+      mockPrisma.unscopedClient.client.findMany.mockResolvedValue([]);
+      mockPrisma.unscopedClient.client.count.mockResolvedValue(0);
+
+      await service.findAll(
+        { page: 1, pageSize: 20 },
+        'therapist-view-all',
+        'therapist-role-id',
+        RoleKey.THERAPIST,
+        ['b-1'],
+      );
+
+      expect(mockPrisma.unscopedClient.client.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            deletedAt: null,
+            branchId: { in: ['b-1'] },
+          },
+        }),
+      );
     });
   });
 
@@ -244,6 +321,21 @@ describe('ClientService', () => {
       );
 
       expect(res.allowedTabs).toEqual(['overview', 'payment_plan']);
+    });
+
+    it('should throw ForbiddenException when THERAPIST accesses an unassigned client profile', async () => {
+      mockPrisma.unscopedClient.client.findUnique.mockResolvedValue({
+        id: 'c-unassigned',
+        branchId: 'b-1',
+        guardians: [],
+      });
+      mockAccessService.assertTherapistClientAccess.mockRejectedValue(
+        new ForbiddenException('You do not have access to this client'),
+      );
+
+      await expect(
+        service.getHeader('c-unassigned', 'u-t1', 'role-t', RoleKey.THERAPIST, ['b-1']),
+      ).rejects.toThrow(ForbiddenException);
     });
   });
 

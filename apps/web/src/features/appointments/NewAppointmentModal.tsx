@@ -4,16 +4,27 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { Modal, Input, Select, DatePicker, Button, useToast } from '@/components/ui';
 import { appointmentsApi } from '@/lib/api/appointments';
+import { clientsApi } from '@/lib/api/clients';
 import { usePermissionsStore } from '@/lib/permissions/store';
 import { Repeat, Stethoscope } from 'lucide-react';
 import { CLINIC_SCHEDULE_SLOTS } from './types';
 import { AppointmentType } from '@petals/types';
 
+interface NewAppointmentModalClientItem {
+  id: string;
+  name: string;
+  clientCode?: string;
+  plans?: Array<{
+    id?: string;
+    therapist?: { id: string } | null;
+  }>;
+}
+
 interface NewAppointmentModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
-  clients: Array<{ id: string; name: string; clientCode?: string }>;
+  clients: NewAppointmentModalClientItem[];
   therapists: Array<{ id: string; name: string; departmentId?: string | null }>;
   departments?: Array<{ id: string; name: string }>;
   prefilledClientId?: string;
@@ -56,6 +67,10 @@ export function NewAppointmentModal({
   const [date, setDate] = useState(prefilledDate || new Date().toISOString().split('T')[0]);
   const [startTime, setStartTime] = useState(prefilledTime || '10:00');
   const [clientSearch, setClientSearch] = useState('');
+  const [fetchedTherapistClients, setFetchedTherapistClients] = useState<
+    NewAppointmentModalClientItem[] | null
+  >(null);
+  const [isLoadingClients, setIsLoadingClients] = useState(false);
   const [conflictError, setConflictError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -102,7 +117,82 @@ export function NewAppointmentModal({
     therapists,
   ]);
 
-  const filteredClients = clients.filter(
+  const hasPlansMetadata = React.useMemo(
+    () => clients.some((c) => Array.isArray(c.plans)),
+    [clients],
+  );
+
+  // Load clients with an active treatment plan for the selected therapist
+  React.useEffect(() => {
+    if (!isOpen || assessmentLead || !therapistId) {
+      setFetchedTherapistClients(null);
+      return;
+    }
+
+    let cancelled = false;
+    setIsLoadingClients(true);
+
+    const params: Record<string, string | number> = {
+      page: 1,
+      pageSize: 100,
+      status: 'ACTIVE',
+      therapistId,
+    };
+    if (selectedBranchId && selectedBranchId !== 'ALL') {
+      params.branchId = selectedBranchId;
+    }
+
+    clientsApi
+      .getClients(params)
+      .then((res) => {
+        if (cancelled) return;
+        const list = res?.data;
+        if (Array.isArray(list)) {
+          setFetchedTherapistClients(list as NewAppointmentModalClientItem[]);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setFetchedTherapistClients(null);
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingClients(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, therapistId, assessmentLead, selectedBranchId]);
+
+  const therapistClients = React.useMemo(() => {
+    if (fetchedTherapistClients !== null) {
+      return fetchedTherapistClients;
+    }
+    if (!therapistId || !hasPlansMetadata) {
+      return clients;
+    }
+    return clients.filter((c) =>
+      c.plans?.some((p) => p.therapist?.id === therapistId),
+    );
+  }, [fetchedTherapistClients, clients, therapistId, hasPlansMetadata]);
+
+  // Keep clientId valid whenever the therapist's client list changes
+  React.useEffect(() => {
+    if (!isOpen || assessmentLead) return;
+    if (therapistClients.length === 0) {
+      setClientId('');
+      return;
+    }
+    const stillValid = therapistClients.some((c) => c.id === clientId);
+    if (!stillValid) {
+      const preferred =
+        prefilledClientId && therapistClients.some((c) => c.id === prefilledClientId)
+          ? prefilledClientId
+          : therapistClients[0].id;
+      setClientId(preferred);
+    }
+  }, [isOpen, assessmentLead, therapistClients, clientId, prefilledClientId]);
+
+  const filteredClients = therapistClients.filter(
     (c) =>
       !clientSearch ||
       c.name.toLowerCase().includes(clientSearch.toLowerCase()) ||
@@ -155,10 +245,21 @@ export function NewAppointmentModal({
     }
   };
 
-  const clientOptions = filteredClients.map((c) => ({
-    value: c.id,
-    label: `${c.name} ${c.clientCode ? `(${c.clientCode})` : ''}`,
-  }));
+  const clientOptions =
+    filteredClients.length > 0
+      ? filteredClients.map((c) => ({
+          value: c.id,
+          label: `${c.name} ${c.clientCode ? `(${c.clientCode})` : ''}`,
+        }))
+      : [
+          {
+            value: '',
+            label: isLoadingClients
+              ? 'Loading clients...'
+              : 'No clients with an active treatment plan for this therapist',
+            disabled: true,
+          },
+        ];
 
   const therapistOptions = therapists.map((t) => ({ value: t.id, label: t.name }));
   const timeOptions = TIME_SLOTS.map((t) => ({ value: t, label: t }));
@@ -303,6 +404,7 @@ export function NewAppointmentModal({
               value={clientId}
               onChange={(e) => setClientId(e.target.value)}
               options={clientOptions}
+              disabled={isLoadingClients || filteredClients.length === 0}
             />
           </div>
         )}

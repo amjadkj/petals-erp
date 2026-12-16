@@ -31,6 +31,12 @@ describe('AccessService', () => {
         user: {
           findUnique: jest.fn(),
         },
+        employee: {
+          findUnique: jest.fn(),
+        },
+        treatmentPlan: {
+          findFirst: jest.fn(),
+        },
         auditLog: {
           create: jest.fn(),
         },
@@ -406,6 +412,68 @@ describe('AccessService', () => {
           enabled: true,
         },
       });
+    });
+  });
+
+  describe('Therapist client scope & access helpers', () => {
+    it('blocks therapist from accessing unassigned client in same branch when VIEW_ALL is false', async () => {
+      mockPrisma.unscopedClient.roleModule.findMany.mockResolvedValue([
+        { roleId: 'role-therapist', module: AppModule.CLIENTS, enabled: true },
+      ]);
+      mockPrisma.unscopedClient.rolePermission.findMany.mockResolvedValue([
+        { roleId: 'role-therapist', module: AppModule.CLIENTS, action: PermissionAction.VIEW, allowed: true },
+      ]);
+      mockPrisma.unscopedClient.userOverride.findMany.mockResolvedValue([]);
+      mockPrisma.unscopedClient.employee.findUnique.mockResolvedValue({ id: 'emp-1' });
+      mockPrisma.unscopedClient.treatmentPlan.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.assertTherapistClientAccess('c-unassigned', 'b-1', 'u-t1', ['b-1'], 'role-therapist'),
+      ).rejects.toThrow(/do not have access/i);
+    });
+
+    it('allows therapist to access client with an ACTIVE treatment plan', async () => {
+      mockPrisma.unscopedClient.roleModule.findMany.mockResolvedValue([
+        { roleId: 'role-therapist', module: AppModule.CLIENTS, enabled: true },
+      ]);
+      mockPrisma.unscopedClient.rolePermission.findMany.mockResolvedValue([
+        { roleId: 'role-therapist', module: AppModule.CLIENTS, action: PermissionAction.VIEW, allowed: true },
+      ]);
+      mockPrisma.unscopedClient.userOverride.findMany.mockResolvedValue([]);
+      mockPrisma.unscopedClient.employee.findUnique.mockResolvedValue({ id: 'emp-1' });
+      mockPrisma.unscopedClient.treatmentPlan.findFirst.mockResolvedValue({ id: 'tp-1' });
+
+      const scope = await service.assertTherapistClientAccess(
+        'c-assigned',
+        'b-1',
+        'u-t1',
+        ['b-1'],
+        'role-therapist',
+      );
+
+      expect(scope).toEqual({ viewAll: false, employeeId: 'emp-1' });
+    });
+
+    it('allows therapist to access any branch client when CLIENTS.VIEW_ALL is enabled', async () => {
+      mockPrisma.unscopedClient.roleModule.findMany.mockResolvedValue([
+        { roleId: 'role-therapist', module: AppModule.CLIENTS, enabled: true },
+      ]);
+      mockPrisma.unscopedClient.rolePermission.findMany.mockResolvedValue([
+        { roleId: 'role-therapist', module: AppModule.CLIENTS, action: PermissionAction.VIEW, allowed: true },
+        { roleId: 'role-therapist', module: AppModule.CLIENTS, action: PermissionAction.VIEW_ALL, allowed: true },
+      ]);
+      mockPrisma.unscopedClient.userOverride.findMany.mockResolvedValue([]);
+
+      const scope = await service.assertTherapistClientAccess(
+        'c-any',
+        'b-1',
+        'u-t1',
+        ['b-1'],
+        'role-therapist',
+      );
+
+      expect(scope).toEqual({ viewAll: true, employeeId: null });
+      expect(mockPrisma.unscopedClient.treatmentPlan.findFirst).not.toHaveBeenCalled();
     });
   });
 });

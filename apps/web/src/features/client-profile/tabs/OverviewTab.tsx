@@ -27,23 +27,53 @@ export function OverviewTab({
   const [email, setEmail] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const guardians = data?.guardians || [
-    {
-      id: 'g1',
-      name: data?.primaryGuardian?.name || 'Deepa Nair',
-      relation: data?.primaryGuardian?.relation || 'Mother',
-      phone: data?.primaryGuardian?.phone || '+91 98450 12345',
-      email: data?.primaryGuardian?.email || 'deepa.nair@example.com',
-      isPrimary: true,
-      whatsappConsent: true,
-      emailConsent: true,
-    },
-  ];
+  const guardians = React.useMemo(() => {
+    if (data?.guardians && data.guardians.length > 0) {
+      return data.guardians;
+    }
+    if (data?.primaryGuardian) {
+      return [
+        {
+          id: 'primary',
+          name: data.primaryGuardian.name,
+          relation: data.primaryGuardian.relation,
+          phone: data.primaryGuardian.phone,
+          email: data.primaryGuardian.email,
+          isPrimary: true,
+        },
+      ];
+    }
+    return [];
+  }, [data]);
 
-  const therapists = data?.assignedTherapists || [
-    { id: '1', name: 'Dr. Ananya Sharma', designation: 'Senior Speech Therapist', department: 'Speech' },
-    { id: '2', name: 'Rajesh Menon', designation: 'Occupational Therapist', department: 'OT' },
-  ];
+  const therapists = React.useMemo(() => {
+    if (data?.assignedTherapists && data.assignedTherapists.length > 0) {
+      return data.assignedTherapists;
+    }
+    const plans = (data as any)?.plans as Array<any> | undefined;
+    if (!plans || plans.length === 0) return [];
+
+    const byKey = new Map<
+      string,
+      { id: string; name: string; designation?: string; department?: string }
+    >();
+    for (const plan of plans) {
+      const tId = plan.therapist?.id;
+      const tName = plan.therapist?.user?.name;
+      if (!tId || !tName) continue;
+      const deptName = plan.department?.name || plan.department?.code || 'Clinical';
+      const key = `${tId}:${deptName}`;
+      if (!byKey.has(key)) {
+        byKey.set(key, {
+          id: key,
+          name: tName,
+          designation: plan.therapist?.designation || 'Therapist',
+          department: deptName,
+        });
+      }
+    }
+    return Array.from(byKey.values());
+  }, [data]);
 
   const handleAddGuardian = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -102,63 +132,90 @@ export function OverviewTab({
           </div>
 
           <div className="space-y-3">
-            {guardians.map((g: any, index: number) => {
-              const guardianKey =
-                g.id ||
-                g.guardianId ||
-                g.guardian?.id ||
-                `${g.relation || 'guardian'}-${g.phone || g.name || index}`;
+            {guardians.length === 0 ? (
+              <p className="text-xs text-gray-400 italic py-2">
+                No parents or guardians linked yet.
+              </p>
+            ) : (
+              guardians.map((g: any, index: number) => {
+                const guardianKey =
+                  g.id ||
+                  g.guardianId ||
+                  g.guardian?.id ||
+                  `${g.relation || 'guardian'}-${g.phone || g.name || index}`;
 
-              const guardianName = g.name || g.guardian?.name || 'Guardian';
-              const guardianPhone = g.phone || g.guardian?.whatsappNo || g.guardian?.phone || 'N/A';
-              const guardianEmail = g.email || g.guardian?.user?.email || null;
+                const gName = g.name || g.guardian?.name || 'Guardian';
+                const gPhone =
+                  g.phone ||
+                  g.guardian?.whatsappNo ||
+                  g.guardian?.user?.phone ||
+                  g.guardian?.phone ||
+                  'N/A';
+                const gEmail = g.email || g.guardian?.user?.email || null;
+                const hasWhatsappConsent =
+                  g.whatsappConsent ?? g.guardian?.whatsappConsent ?? false;
+                const hasEmailConsent =
+                  g.emailConsent ?? g.guardian?.emailConsent ?? false;
 
-              return (
-                <div
-                  key={guardianKey}
-                  className="p-4 bg-purple-50/40 rounded-card border border-[#E6D8F1]/50 space-y-2"
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <User className="w-4 h-4 text-purple-600" />
-                      <span className="font-bold text-sm text-ink">{guardianName}</span>
-                      <span className="text-xs text-purple-800 bg-purple-100 px-2 py-0.5 rounded font-medium">
-                        {g.relation}
-                      </span>
-                    </div>
-                    {g.isPrimary && (
-                      <span className="text-[11px] font-semibold text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-chip">
-                        Primary Contact
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-gray-600 pt-1">
-                    <div className="flex items-center gap-1.5">
-                      <Phone className="w-3.5 h-3.5 text-gray-400" />
-                      <span>{guardianPhone}</span>
-                    </div>
-                    {guardianEmail && (
-                      <div className="flex items-center gap-1.5 truncate">
-                        <Mail className="w-3.5 h-3.5 text-gray-400" />
-                        <span className="truncate">{guardianEmail}</span>
+                return (
+                  <div
+                    key={guardianKey}
+                    className="p-4 bg-purple-50/40 rounded-card border border-[#E6D8F1]/50 space-y-2"
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <User className="w-4 h-4 text-purple-600" />
+                        <span className="font-bold text-sm text-ink">{gName}</span>
+                        <span className="text-xs text-purple-800 bg-purple-100 px-2 py-0.5 rounded font-medium">
+                          {g.relation}
+                        </span>
                       </div>
-                    )}
-                  </div>
+                      {g.isPrimary && (
+                        <span className="text-[11px] font-semibold text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-chip">
+                          Primary Contact
+                        </span>
+                      )}
+                    </div>
 
-                  <div className="flex items-center gap-3 text-[11px] text-gray-500 pt-1 border-t border-[#E6D8F1]/30">
-                    <span className="flex items-center gap-1 text-success">
-                      <MessageCircle className="w-3 h-3" />
-                      <span>WhatsApp Opted In</span>
-                    </span>
-                    <span className="flex items-center gap-1 text-teal-700">
-                      <ShieldCheck className="w-3 h-3" />
-                      <span>Care Updates Consent</span>
-                    </span>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-gray-600 pt-1">
+                      <div className="flex items-center gap-1.5">
+                        <Phone className="w-3.5 h-3.5 text-gray-400" />
+                        <span>{gPhone}</span>
+                      </div>
+                      {gEmail && (
+                        <div className="flex items-center gap-1.5 truncate">
+                          <Mail className="w-3.5 h-3.5 text-gray-400" />
+                          <span className="truncate">{gEmail}</span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-3 text-[11px] text-gray-500 pt-1 border-t border-[#E6D8F1]/30">
+                      <span
+                        className={`flex items-center gap-1 ${
+                          hasWhatsappConsent ? 'text-success' : 'text-gray-400'
+                        }`}
+                      >
+                        <MessageCircle className="w-3 h-3" />
+                        <span>
+                          {hasWhatsappConsent ? 'WhatsApp Opted In' : 'WhatsApp Not Opted In'}
+                        </span>
+                      </span>
+                      <span
+                        className={`flex items-center gap-1 ${
+                          hasEmailConsent ? 'text-teal-700' : 'text-gray-400'
+                        }`}
+                      >
+                        <ShieldCheck className="w-3 h-3" />
+                        <span>
+                          {hasEmailConsent ? 'Care Updates Consent' : 'Email Updates Off'}
+                        </span>
+                      </span>
+                    </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
         </div>
 
@@ -175,25 +232,31 @@ export function OverviewTab({
             </div>
 
             <div className="space-y-3">
-              {therapists.map((therapist) => (
-                <div
-                  key={therapist.id}
-                  className="p-3 bg-white border border-[#E6D8F1]/40 rounded-btn flex items-center justify-between gap-3 hover:bg-purple-50/20 transition-colors"
-                >
-                  <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-full bg-purple-100 text-purple-800 flex items-center justify-center font-bold text-xs shrink-0">
-                      {therapist.name[0]}
+              {therapists.length === 0 ? (
+                <p className="text-xs text-gray-400 italic py-2">
+                  No active treatment plans or assigned therapists yet.
+                </p>
+              ) : (
+                therapists.map((therapist) => (
+                  <div
+                    key={therapist.id}
+                    className="p-3 bg-white border border-[#E6D8F1]/40 rounded-btn flex items-center justify-between gap-3 hover:bg-purple-50/20 transition-colors"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="w-9 h-9 rounded-full bg-purple-100 text-purple-800 flex items-center justify-center font-bold text-xs shrink-0">
+                        {therapist.name[0]}
+                      </div>
+                      <div>
+                        <div className="font-semibold text-sm text-ink">{therapist.name}</div>
+                        <div className="text-xs text-gray-500">{therapist.designation || 'Therapist'}</div>
+                      </div>
                     </div>
-                    <div>
-                      <div className="font-semibold text-sm text-ink">{therapist.name}</div>
-                      <div className="text-xs text-gray-500">{therapist.designation || 'Therapist'}</div>
-                    </div>
+                    <span className="text-xs font-semibold text-teal-700 bg-teal-50 px-2 py-0.5 rounded border border-teal-200">
+                      {therapist.department || 'Clinical'}
+                    </span>
                   </div>
-                  <span className="text-xs font-semibold text-teal-700 bg-teal-50 px-2 py-0.5 rounded border border-teal-200">
-                    {therapist.department || 'Clinical'}
-                  </span>
-                </div>
-              ))}
+                ))
+              )}
             </div>
           </div>
 
@@ -205,10 +268,15 @@ export function OverviewTab({
                   Case History & Clinical Notes
                 </h3>
               </div>
-              <p className="text-sm text-gray-700 leading-relaxed">
-                {data?.caseHistory ||
-                  'Initial evaluation completed in October 2026. Referred for speech sound delays and sensory processing sensitivity. Shows receptive language strengths, currently focusing on expressive clarity and fine motor bilateral coordination.'}
-              </p>
+              {data?.caseHistory ? (
+                <p className="text-sm text-gray-700 leading-relaxed whitespace-pre-line">
+                  {data.caseHistory}
+                </p>
+              ) : (
+                <p className="text-xs text-gray-400 italic">
+                  No case history recorded yet.
+                </p>
+              )}
             </div>
           )}
         </div>

@@ -248,6 +248,8 @@ export function ClientProfileView() {
       <ProfileHeader
         client={client}
         branchName={branchName}
+        guardians={(overviewData as any)?.guardians}
+        plans={(overviewData as any)?.plans}
         onEdit={() => setIsEditOpen(true)}
       />
 

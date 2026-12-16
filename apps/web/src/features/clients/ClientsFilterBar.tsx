@@ -11,6 +11,7 @@ interface ClientsFilterBarProps {
   onReset: () => void;
   departments?: Array<{ id: string; name: string }>;
   therapists?: Array<{ id: string; name: string }>;
+  showTherapistFilter?: boolean;
 }
 
 export function ClientsFilterBar({
@@ -19,6 +20,7 @@ export function ClientsFilterBar({
   onReset,
   departments = [],
   therapists = [],
+  showTherapistFilter = true,
 }: ClientsFilterBarProps) {
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
 
@@ -41,7 +43,7 @@ export function ClientsFilterBar({
 
   const activeFilterCount =
     (filters.departmentId !== 'ALL' ? 1 : 0) +
-    (filters.therapistId !== 'ALL' ? 1 : 0) +
+    (showTherapistFilter && filters.therapistId !== 'ALL' ? 1 : 0) +
     (filters.status !== 'ALL' ? 1 : 0);
 
   return (
@@ -68,14 +70,16 @@ export function ClientsFilterBar({
           />
         </div>
 
-        <div className="w-44">
-          <Select
-            value={filters.therapistId}
-            onChange={(e) => onFilterChange({ therapistId: e.target.value, page: 1 })}
-            options={therapistOptions}
-            className="h-10 text-xs md:text-sm"
-          />
-        </div>
+        {showTherapistFilter && (
+          <div className="w-44">
+            <Select
+              value={filters.therapistId}
+              onChange={(e) => onFilterChange({ therapistId: e.target.value, page: 1 })}
+              options={therapistOptions}
+              className="h-10 text-xs md:text-sm"
+            />
+          </div>
+        )}
 
         <div className="w-40">
           <Select
@@ -139,12 +143,14 @@ export function ClientsFilterBar({
           onChange={(e) => onFilterChange({ departmentId: e.target.value, page: 1 })}
           options={deptOptions}
         />
-        <Select
-          label="Therapist"
-          value={filters.therapistId}
-          onChange={(e) => onFilterChange({ therapistId: e.target.value, page: 1 })}
-          options={therapistOptions}
-        />
+        {showTherapistFilter && (
+          <Select
+            label="Therapist"
+            value={filters.therapistId}
+            onChange={(e) => onFilterChange({ therapistId: e.target.value, page: 1 })}
+            options={therapistOptions}
+          />
+        )}
         <Select
           label="Status"
           value={filters.status}

@@ -6,6 +6,7 @@ import {
   Button,
   Input,
   Switch,
+  DeleteConfirmDialog,
 } from '@/components/ui';
 import type { BranchWithStatsDto } from '../types';
 import { branchesApi } from '@/lib/api/branches';
@@ -98,21 +99,26 @@ export function CreateEditBranchModal({
     }
   };
 
-  const handleDeactivate = async () => {
-    if (!branchToEdit) return;
-    if (!window.confirm(`Are you sure you want to deactivate ${branchToEdit.name}?`)) {
-      return;
-    }
+  const [isDeactivateConfirmOpen, setIsDeactivateConfirmOpen] = useState(false);
 
+  const handleDeactivate = () => {
+    if (!branchToEdit) return;
+    setIsDeactivateConfirmOpen(true);
+  };
+
+  const handleConfirmDeactivate = async () => {
+    if (!branchToEdit) return;
     try {
       setIsSubmitting(true);
       setError(null);
       await branchesApi.deactivateBranch(branchToEdit.id);
+      setIsDeactivateConfirmOpen(false);
       onClose();
       onSuccess?.();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to deactivate branch';
       setError(msg);
+      setIsDeactivateConfirmOpen(false);
     } finally {
       setIsSubmitting(false);
     }
@@ -218,6 +224,21 @@ export function CreateEditBranchModal({
           </div>
         </div>
       </form>
+
+      <DeleteConfirmDialog
+        isOpen={isDeactivateConfirmOpen}
+        onClose={() => setIsDeactivateConfirmOpen(false)}
+        onConfirm={handleConfirmDeactivate}
+        title="Deactivate Branch"
+        confirmText="Deactivate"
+        isLoading={isSubmitting}
+        description={
+          <>
+            Are you sure you want to deactivate{' '}
+            <strong className="text-ink font-semibold">{branchToEdit?.name}</strong>?
+          </>
+        }
+      />
     </Modal>
   );
 }

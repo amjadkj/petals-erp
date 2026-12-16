@@ -5,6 +5,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { usePageTitle } from '@/lib/context/PageTitleContext';
 import { usePermissionsStore } from '@/lib/permissions/store';
+import { usePermissions } from '@/lib/permissions/usePermissions';
+import { AppModule, PermissionAction, RoleKey } from '@petals/types';
 import { clientsApi } from '@/lib/api/clients';
 import { useBranches, useDepartments } from '@/lib/api/masterData';
 import { employeesApi } from '@/lib/api/employees';
@@ -22,7 +24,17 @@ export function ClientsView() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { selectedBranchId } = usePermissionsStore();
+  const { myRole, can } = usePermissions();
   const { showToast } = useToast();
+
+  const canViewAllClients =
+    myRole === RoleKey.DIRECTOR ||
+    myRole === RoleKey.MANAGER ||
+    can(AppModule.CLIENTS, PermissionAction.VIEW_ALL);
+  const canViewEmployees =
+    myRole === RoleKey.DIRECTOR ||
+    myRole === RoleKey.MANAGER ||
+    can(AppModule.EMPLOYEES, PermissionAction.VIEW);
 
   const [filters, setFilters] = useState<ClientFiltersState>(INITIAL_CLIENT_FILTERS);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -32,13 +44,14 @@ export function ClientsView() {
   const { branches: branchesData } = useBranches();
   const { departments: departmentsData } = useDepartments();
 
-  // Load therapists
+  // Load therapists (only when user can view all clients & employees)
   const { data: therapistsData } = useQuery({
     queryKey: ['therapists'],
     queryFn: async () => {
       const res = await employeesApi.getEmployees();
       return res?.data ?? [];
     },
+    enabled: canViewAllClients && canViewEmployees,
     staleTime: 5 * 60 * 1000,
   });
 
@@ -68,7 +81,7 @@ export function ClientsView() {
       if (filters.departmentId && filters.departmentId !== 'ALL') {
         params.departmentId = filters.departmentId;
       }
-      if (filters.therapistId && filters.therapistId !== 'ALL') {
+      if (canViewAllClients && filters.therapistId && filters.therapistId !== 'ALL') {
         params.therapistId = filters.therapistId;
       }
 
@@ -191,6 +204,7 @@ export function ClientsView() {
         onReset={handleResetFilters}
         departments={departments}
         therapists={therapists}
+        showTherapistFilter={canViewAllClients}
       />
 
       {/* Query error alert */}

@@ -3,10 +3,17 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { NewAppointmentModal } from '../NewAppointmentModal';
 import { appointmentsApi } from '@/lib/api/appointments';
+import { clientsApi } from '@/lib/api/clients';
 
 vi.mock('@/lib/api/appointments', () => ({
   appointmentsApi: {
     createAppointment: vi.fn().mockResolvedValue({ id: 'app-1' }),
+  },
+}));
+
+vi.mock('@/lib/api/clients', () => ({
+  clientsApi: {
+    getClients: vi.fn().mockResolvedValue(null),
   },
 }));
 
@@ -151,6 +158,69 @@ describe('NewAppointmentModal', () => {
       );
       expect(onSuccess).toHaveBeenCalled();
       expect(onClose).toHaveBeenCalled();
+    });
+  });
+
+  it('filters and loads client list according to selected therapist treatment plans', async () => {
+    const clientsWithPlans = [
+      {
+        id: 'c1',
+        name: 'Aarav Patel',
+        clientCode: 'PTL-C001',
+        plans: [{ id: 'p1', therapist: { id: 't1' } }],
+      },
+      {
+        id: 'c2',
+        name: 'Diya Sharma',
+        clientCode: 'PTL-C002',
+        plans: [{ id: 'p2', therapist: { id: 't2' } }],
+      },
+    ];
+
+    vi.mocked(clientsApi.getClients)
+      .mockResolvedValueOnce({ data: [clientsWithPlans[0]] } as any)
+      .mockResolvedValueOnce({ data: [clientsWithPlans[1]] } as any);
+
+    render(
+      <NewAppointmentModal
+        isOpen={true}
+        onClose={vi.fn()}
+        onSuccess={vi.fn()}
+        clients={clientsWithPlans}
+        therapists={mockTherapists}
+        prefilledTherapistId="t1"
+      />,
+    );
+
+    await waitFor(() => {
+      expect(clientsApi.getClients).toHaveBeenCalledWith(
+        expect.objectContaining({
+          therapistId: 't1',
+          status: 'ACTIVE',
+        }),
+      );
+    });
+
+    const clientSelect = screen.getByLabelText(/select client/i) as HTMLSelectElement;
+    expect(Array.from(clientSelect.options).map((o) => o.value)).toEqual(['c1']);
+
+    // Switch therapist to t2 -> client list updates to Diya Sharma (c2)
+    fireEvent.change(screen.getByLabelText(/assigned therapist/i), {
+      target: { value: 't2' },
+    });
+
+    await waitFor(() => {
+      expect(clientsApi.getClients).toHaveBeenCalledWith(
+        expect.objectContaining({
+          therapistId: 't2',
+          status: 'ACTIVE',
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(Array.from(clientSelect.options).map((o) => o.value)).toEqual(['c2']);
+      expect(clientSelect.value).toBe('c2');
     });
   });
 });

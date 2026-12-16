@@ -6,9 +6,16 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Drawer, Button, StatusChip, Input, Select, useToast } from '@/components/ui';
 import { ExtendedAppointment, appointmentsApi } from '@/lib/api/appointments';
 import { clientsApi } from '@/lib/api/clients';
+import { communicationApi } from '@/lib/api/communication';
 import { formatINR } from '@/lib/formatters';
 import {
+  buildAppointmentReminderMessage,
+  buildWhatsAppUrl,
+  formatWhatsAppPhone,
+} from '@/lib/whatsapp';
+import {
   AppointmentStatus,
+  CommunicationChannel,
   RoleKey,
   AppModule,
   PermissionAction,
@@ -26,6 +33,7 @@ import {
   Target,
   FileText,
   CreditCard,
+  MessageCircle,
 } from 'lucide-react';
 import { format } from 'date-fns';
 
@@ -126,11 +134,57 @@ export function SessionDetailDrawer({
     return sorted[0]?.notes || (sorted[0] as any)?.remarks || null;
   }, [pastAppointments, appointment]);
 
+  // Fallback: fetch client guardians if not included on the appointment payload
+  const { data: fetchedGuardians } = useQuery({
+    queryKey: ['appointment-client-guardians', appointment?.clientId],
+    queryFn: async () => {
+      if (!appointment?.clientId) return [];
+      const res = await clientsApi.getGuardians(appointment.clientId);
+      return (res?.data ?? []) as any[];
+    },
+    enabled:
+      !!appointment?.clientId &&
+      isOpen &&
+      (role === RoleKey.DIRECTOR || role === RoleKey.MANAGER) &&
+      !(appointment?.client?.guardians?.length),
+  });
+
+  const guardianContact = React.useMemo(() => {
+    const links =
+      appointment?.client?.guardians && appointment.client.guardians.length > 0
+        ? appointment.client.guardians
+        : fetchedGuardians ?? [];
+    console.log(links,"links client");
+    
+    const primary =
+      links.find((g) => g.isPrimary) ||
+      links.find((g) => g.guardian?.whatsappNo || g.guardian?.user?.phone) ||
+      links[0];
+    if (primary?.guardian) {
+      return {
+        name: primary.guardian.name || 'Parent/Guardian',
+        phone: primary.guardian.whatsappNo || primary.guardian.user?.phone || '',
+        whatsappConsent: primary.guardian.whatsappConsent ?? true,
+      };
+    }
+    if (appointment?.lead?.contact) {
+      return {
+        name: appointment.lead.name || 'Parent/Guardian',
+        phone: appointment.lead.contact,
+        whatsappConsent: true,
+      };
+    }
+    return null;
+  }, [appointment, fetchedGuardians]);
+
   if (!appointment) return null;
 
   const isParent = role === RoleKey.PARENT;
   const isStaff = role !== RoleKey.PARENT;
   const isAssessment = appointment.type === 'ASSESSMENT';
+  const canSendReminder =
+    (role === RoleKey.DIRECTOR || role === RoleKey.MANAGER) &&
+    appointment.status !== AppointmentStatus.CANCELLED;
 
   const clientName =
     appointment.client?.name ||
@@ -153,6 +207,46 @@ export function SessionDetailDrawer({
     !isNaN(startDate.getTime()) && !isNaN(endDate.getTime())
       ? `${format(startDate, 'hh:mm a')} – ${format(endDate, 'hh:mm a')}`
       : '—';
+
+  const handleSendReminder = () => {
+    const rawPhone = guardianContact?.phone || '';
+    const normalizedPhone = formatWhatsAppPhone(rawPhone);
+    if (!normalizedPhone) {
+      showToast('No guardian phone number found for this client', 'error');
+      return;
+    }
+
+    const message = buildAppointmentReminderMessage({
+      guardianName: guardianContact?.name,
+      clientName,
+      therapistName,
+      dateLabel: dateFormatted,
+      timeLabel: timeFormatted,
+    });
+
+    window.open(buildWhatsAppUrl(rawPhone, message), '_blank', 'noopener,noreferrer');
+
+    if (guardianContact && !guardianContact.whatsappConsent && appointment.clientId) {
+      showToast('Opened WhatsApp (guardian consent flag is currently off)', 'info');
+    } else {
+      showToast('Opened WhatsApp with prefilled reminder', 'success');
+    }
+
+    if (appointment.clientId) {
+      communicationApi
+        .sendMessage({
+          clientId: appointment.clientId,
+          channel: CommunicationChannel.WHATSAPP,
+          customMessage: message,
+          recipient: rawPhone,
+          deliveryMode: 'REDIRECT',
+        })
+        .then(() => {
+          queryClient.invalidateQueries({ queryKey: ['communication-messages'] });
+        })
+        .catch(() => {});
+    }
+  };
 
   const handleMarkStatus = async (status: AppointmentStatus) => {
     setIsUpdating(true);
@@ -323,6 +417,25 @@ export function SessionDetailDrawer({
               ) : null
             )}
           </div>
+
+          {canSendReminder && (
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <span className="text-[11px] text-gray-500">
+                {guardianContact?.phone
+                  ? `Guardian: ${guardianContact.phone}`
+                  : 'No guardian phone on file'}
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleSendReminder}
+                className="h-8 px-3 text-xs font-semibold flex items-center gap-1.5 border-emerald-300 text-emerald-700 hover:bg-emerald-50"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                <span>Send Reminder</span>
+              </Button>
+            </div>
+          )}
         </div>
 
         {/* Clinical Modality & Therapist */}

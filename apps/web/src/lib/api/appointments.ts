@@ -19,16 +19,33 @@ export interface AppointmentPaymentInfo {
   invoiceBalance: number | null;
 }
 
+export interface AppointmentGuardianContact {
+  isPrimary?: boolean;
+  relation?: string;
+  guardian?: {
+    id?: string;
+    name?: string;
+    whatsappNo?: string | null;
+    whatsappConsent?: boolean;
+    user?: { phone?: string | null; email?: string | null } | null;
+  } | null;
+}
+
 export interface ExtendedAppointment extends Partial<AppointmentDto> {
   id: string;
   branchId: string;
   clientId?: string;
   clientName?: string;
   clientCode?: string;
-  client?: { name: string; clientCode?: string };
+  client?: {
+    id?: string;
+    name: string;
+    clientCode?: string;
+    guardians?: AppointmentGuardianContact[];
+  };
   leadId?: string;
   leadName?: string;
-  lead?: { id: string; name: string };
+  lead?: { id: string; name: string; contact?: string | null };
   type?: AppointmentType;
   therapistId: string;
   therapistName?: string;

@@ -4,15 +4,19 @@ import {
   ForbiddenException,
   BadRequestException,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
+  PlanStatus,
   RoleKey,
   InvoiceStatus,
   ClientPaymentSummaryDto,
 } from '@petals/types';
 import { PrismaService } from '../common/prisma';
 import { CacheService } from '../common/redis';
+import { RequestContext } from '../common/context/request-context';
+import { AccessService } from '../access/access.service';
 import {
   buildOrderBy,
   buildOffsetPagination,
@@ -41,6 +45,7 @@ export class FinanceService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly cacheService: CacheService,
+    @Optional() private readonly accessService?: AccessService,
   ) {}
 
   // ─────────────────────────────────────────────────────────────
@@ -542,6 +547,34 @@ export class FinanceService {
       where.branchId = query.branchId;
     } else if (roleKey === RoleKey.MANAGER || roleKey === RoleKey.THERAPIST) {
       where.branchId = { in: userBranchIds };
+    }
+
+    if (roleKey === RoleKey.THERAPIST) {
+      const scope = this.accessService
+        ? await this.accessService.getTherapistClientScope(
+            _userId,
+            RequestContext.current()?.roleId,
+          )
+        : await (async () => {
+            const emp = await this.prisma.unscopedClient.employee.findUnique({
+              where: { userId: _userId },
+              select: { id: true },
+            });
+            return { viewAll: false, employeeId: emp?.id ?? null };
+          })();
+
+      if (!scope.viewAll) {
+        if (!scope.employeeId) {
+          where.id = '00000000-0000-0000-0000-000000000000';
+        } else {
+          where.plans = {
+            some: {
+              therapistId: scope.employeeId,
+              status: PlanStatus.ACTIVE,
+            },
+          };
+        }
+      }
     }
 
     if (query.status) {

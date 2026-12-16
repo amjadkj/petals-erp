@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   BadRequestException,
   ConflictException,
+  Optional,
 } from '@nestjs/common';
 import {
   AppointmentStatus,
@@ -12,6 +13,8 @@ import {
   NotificationType,
 } from '@petals/types';
 import { PrismaService } from '../common/prisma';
+import { RequestContext } from '../common/context/request-context';
+import { AccessService } from '../access/access.service';
 import { NotificationService } from '../notification/notification.service';
 import {
   buildOrderBy,
@@ -44,6 +47,7 @@ export class ClinicalService {
     private readonly prisma: PrismaService,
     private readonly versionService: VersionService,
     private readonly notificationService?: NotificationService,
+    @Optional() private readonly accessService?: AccessService,
   ) {}
 
   // ─────────────────────────────────────────────────────────────
@@ -104,32 +108,35 @@ export class ClinicalService {
     }
 
     if (roleKey === RoleKey.THERAPIST) {
-      // Shared client visibility: branch match OR assigned treatment plan/appointment
-      if (userBranchIds.includes(client.branchId)) {
+      if (this.accessService) {
+        await this.accessService.assertTherapistClientAccess(
+          clientId,
+          client.branchId,
+          userId,
+          userBranchIds,
+          RequestContext.current()?.roleId,
+        );
         return client;
       }
 
-      // Check if therapist is assigned via treatment plan or appointment
-      const emp = await this.getEmployeeForUser(userId);
-      if (emp) {
-        const assignedPlan = await this.prisma.unscopedClient.treatmentPlan.findFirst({
-          where: { clientId, therapistId: emp.id },
-          select: { id: true },
-        });
-        if (assignedPlan) {
-          return client;
-        }
-
-        const assignedAppt = await this.prisma.unscopedClient.appointment.findFirst({
-          where: { clientId, therapistId: emp.id },
-          select: { id: true },
-        });
-        if (assignedAppt) {
-          return client;
-        }
+      if (!userBranchIds.includes(client.branchId)) {
+        throw new ForbiddenException('You do not have access to clients in this branch');
       }
 
-      throw new ForbiddenException('You do not have access to this client');
+      const emp = await this.getEmployeeForUser(userId);
+      if (!emp) {
+        throw new ForbiddenException('Therapist employee profile not found');
+      }
+
+      const assignedPlan = await this.prisma.unscopedClient.treatmentPlan.findFirst({
+        where: { clientId, therapistId: emp.id, status: PlanStatus.ACTIVE },
+        select: { id: true },
+      });
+      if (!assignedPlan) {
+        throw new ForbiddenException('You do not have access to this client');
+      }
+
+      return client;
     }
 
     return client;
@@ -210,7 +217,17 @@ export class ClinicalService {
         throw new NotFoundException(`Assessor employee "${assessorId}" not found`);
       }
     } else {
-      const emp = await this.getEmployeeForUser(userId);
+      let emp = await this.getEmployeeForUser(userId);
+      if (!emp && (roleKey === RoleKey.DIRECTOR || roleKey === RoleKey.MANAGER)) {
+        emp = await this.prisma.unscopedClient.employee.create({
+          data: {
+            userId,
+            employeeCode: `${roleKey === RoleKey.DIRECTOR ? 'DIR' : 'MGR'}-${userId.slice(0, 8).toUpperCase()}`,
+            designation: roleKey === RoleKey.DIRECTOR ? 'Director' : 'Manager',
+            joinedOn: new Date(),
+          },
+        });
+      }
       if (!emp) {
         throw new BadRequestException('Current user does not have an associated employee profile');
       }
@@ -571,14 +588,23 @@ export class ClinicalService {
   async createGoal(
     planId: string,
     dto: CreateGoalDto,
-    _userId: string,
-    _roleKey: RoleKey,
+    userId: string,
+    roleKey: RoleKey,
   ) {
     const plan = await this.prisma.unscopedClient.treatmentPlan.findUnique({
       where: { id: planId },
     });
     if (!plan) {
       throw new NotFoundException(`Treatment plan "${planId}" not found`);
+    }
+
+    if (roleKey === RoleKey.THERAPIST) {
+      await this.checkClientReadAccess(
+        plan.clientId,
+        userId,
+        roleKey,
+        RequestContext.current()?.branchIds ?? [],
+      );
     }
 
     return this.prisma.unscopedClient.goal.create({
@@ -610,12 +636,22 @@ export class ClinicalService {
     });
   }
 
-  async updateGoal(id: string, dto: UpdateGoalDto, userId: string, _roleKey: RoleKey) {
+  async updateGoal(id: string, dto: UpdateGoalDto, userId: string, roleKey: RoleKey) {
     const existing = await this.prisma.unscopedClient.goal.findUnique({
       where: { id },
+      include: { plan: { select: { clientId: true } } },
     });
     if (!existing || existing.deletedAt) {
       throw new NotFoundException(`Goal "${id}" not found`);
+    }
+
+    if (roleKey === RoleKey.THERAPIST && existing.plan?.clientId) {
+      await this.checkClientReadAccess(
+        existing.plan.clientId,
+        userId,
+        roleKey,
+        RequestContext.current()?.branchIds ?? [],
+      );
     }
 
     return this.prisma.$transaction(async (tx) => {
@@ -644,12 +680,22 @@ export class ClinicalService {
     });
   }
 
-  async deleteGoal(id: string, userId: string, _roleKey: RoleKey) {
+  async deleteGoal(id: string, userId: string, roleKey: RoleKey) {
     const existing = await this.prisma.unscopedClient.goal.findUnique({
       where: { id },
+      include: { plan: { select: { clientId: true } } },
     });
     if (!existing || existing.deletedAt) {
       throw new NotFoundException(`Goal "${id}" not found`);
+    }
+
+    if (roleKey === RoleKey.THERAPIST && existing.plan?.clientId) {
+      await this.checkClientReadAccess(
+        existing.plan.clientId,
+        userId,
+        roleKey,
+        RequestContext.current()?.branchIds ?? [],
+      );
     }
 
     return this.prisma.$transaction(async (tx) => {
@@ -674,14 +720,24 @@ export class ClinicalService {
   async createSubgoal(
     goalId: string,
     dto: CreateSubgoalDto,
-    _userId: string,
-    _roleKey: RoleKey,
+    userId: string,
+    roleKey: RoleKey,
   ) {
     const goal = await this.prisma.unscopedClient.goal.findUnique({
       where: { id: goalId },
+      include: { plan: { select: { clientId: true } } },
     });
     if (!goal || goal.deletedAt) {
       throw new NotFoundException(`Goal "${goalId}" not found`);
+    }
+
+    if (roleKey === RoleKey.THERAPIST && goal.plan?.clientId) {
+      await this.checkClientReadAccess(
+        goal.plan.clientId,
+        userId,
+        roleKey,
+        RequestContext.current()?.branchIds ?? [],
+      );
     }
 
     return this.prisma.unscopedClient.subgoal.create({
@@ -700,13 +756,23 @@ export class ClinicalService {
     id: string,
     dto: UpdateSubgoalDto,
     userId: string,
-    _roleKey: RoleKey,
+    roleKey: RoleKey,
   ) {
     const existing = await this.prisma.unscopedClient.subgoal.findUnique({
       where: { id },
+      include: { goal: { select: { plan: { select: { clientId: true } } } } },
     });
     if (!existing || existing.deletedAt) {
       throw new NotFoundException(`Subgoal "${id}" not found`);
+    }
+
+    if (roleKey === RoleKey.THERAPIST && existing.goal?.plan?.clientId) {
+      await this.checkClientReadAccess(
+        existing.goal.plan.clientId,
+        userId,
+        roleKey,
+        RequestContext.current()?.branchIds ?? [],
+      );
     }
 
     return this.prisma.$transaction(async (tx) => {
@@ -734,12 +800,22 @@ export class ClinicalService {
     });
   }
 
-  async deleteSubgoal(id: string, userId: string, _roleKey: RoleKey) {
+  async deleteSubgoal(id: string, userId: string, roleKey: RoleKey) {
     const existing = await this.prisma.unscopedClient.subgoal.findUnique({
       where: { id },
+      include: { goal: { select: { plan: { select: { clientId: true } } } } },
     });
     if (!existing || existing.deletedAt) {
       throw new NotFoundException(`Subgoal "${id}" not found`);
+    }
+
+    if (roleKey === RoleKey.THERAPIST && existing.goal?.plan?.clientId) {
+      await this.checkClientReadAccess(
+        existing.goal.plan.clientId,
+        userId,
+        roleKey,
+        RequestContext.current()?.branchIds ?? [],
+      );
     }
 
     return this.prisma.$transaction(async (tx) => {

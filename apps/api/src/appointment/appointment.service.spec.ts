@@ -730,5 +730,19 @@ describe('AppointmentService', () => {
         }),
       );
     });
+
+    it('rejects findClientAppointments for THERAPIST on an unassigned client', async () => {
+      prisma.unscopedClient.client.findUnique.mockResolvedValue({
+        id: 'c-unassigned',
+        branchId: 'b1',
+        deletedAt: null,
+      });
+      prisma.unscopedClient.employee.findUnique.mockResolvedValue({ id: 'emp-t1' });
+      prisma.unscopedClient.treatmentPlan.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.findClientAppointments('c-unassigned', {} as any, 'u-t1', RoleKey.THERAPIST, ['b1']),
+      ).rejects.toThrow(/do not have access/i);
+    });
   });
 });

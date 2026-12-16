@@ -1,4 +1,4 @@
-import { PrismaClient, RoleKey, AppModule, PermissionAction, LeaveType } from '@prisma/client';
+import { PrismaClient, RoleKey, AppModule, PermissionAction, LeaveType, TemplateStatus } from '@prisma/client';
 import * as argon2 from 'argon2';
 
 const prisma = new PrismaClient();
@@ -273,6 +273,18 @@ async function main() {
   if (allEmployees.length > 0) {
     console.log(`Seeded casual leave balances for ${allEmployees.length} employees.`);
   }
+
+  // Seed default approved Appointment Reminder WhatsApp template
+  await prisma.whatsappTemplate.upsert({
+    where: { name: 'appointment_reminder' },
+    update: {},
+    create: {
+      name: 'appointment_reminder',
+      language: 'en',
+      body: "Hello {{1}}, this is a reminder for {{2}}'s therapy session with {{3}} on {{4}} at {{5}}. Please reach out if you need to reschedule. - Petals CDC",
+      status: TemplateStatus.APPROVED,
+    },
+  });
 
   console.log('Database seed completed successfully.');
 }

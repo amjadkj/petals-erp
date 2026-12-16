@@ -10,6 +10,7 @@ import {
   AppModule,
   PermissionAction,
   InvoiceStatus,
+  PlanStatus,
   SessionPaymentDto,
 } from '@petals/types';
 import { PrismaService } from '../common/prisma';
@@ -76,6 +77,7 @@ export class ClientService {
     const where: any = {
       deletedAt: null,
     };
+    const andFilters: any[] = [];
 
     // 1. Role Scoping
     if (roleKey === RoleKey.PARENT) {
@@ -102,7 +104,7 @@ export class ClientService {
         where.branchId = { in: userBranchIds };
       }
     } else if (roleKey === RoleKey.THERAPIST) {
-      // Therapist sees clients in their assigned branches and assigned treatment plans/appointments
+      // Therapist sees clients in their assigned branches, restricted to active treatment plans unless VIEW_ALL is granted
       if (query.branchId) {
         if (!userBranchIds.includes(query.branchId)) {
           throw new ForbiddenException('You do not have access to this branch');
@@ -112,17 +114,32 @@ export class ClientService {
         where.branchId = { in: userBranchIds };
       }
 
-      // Check if therapist has ASSIGNED scope
-      const therapistEmp = await this.prisma.unscopedClient.employee.findUnique({
-        where: { userId },
-        select: { id: true },
-      });
+      const { viewAll, employeeId } = await this.accessService.getTherapistClientScope(
+        userId,
+        _roleId,
+      );
 
-      if (therapistEmp) {
-        where.OR = [
-          { plans: { some: { therapistId: therapistEmp.id } } },
-          { appointments: { some: { therapistId: therapistEmp.id } } },
-        ];
+      if (!viewAll) {
+        if (!employeeId) {
+          return {
+            data: [],
+            meta: buildOffsetMeta(0, page, pageSize),
+          };
+        }
+        if (query.therapistId && query.therapistId !== employeeId) {
+          return {
+            data: [],
+            meta: buildOffsetMeta(0, page, pageSize),
+          };
+        }
+        andFilters.push({
+          plans: {
+            some: {
+              therapistId: employeeId,
+              status: PlanStatus.ACTIVE,
+            },
+          },
+        });
       }
     }
 
@@ -132,34 +149,38 @@ export class ClientService {
     }
 
     if (query.departmentId) {
-      where.plans = {
-        some: {
-          departmentId: query.departmentId,
-          status: 'ACTIVE',
+      andFilters.push({
+        plans: {
+          some: {
+            departmentId: query.departmentId,
+            status: PlanStatus.ACTIVE,
+          },
         },
-      };
+      });
     }
 
     if (query.therapistId) {
-      where.plans = {
-        some: {
-          therapistId: query.therapistId,
-          status: 'ACTIVE',
+      andFilters.push({
+        plans: {
+          some: {
+            therapistId: query.therapistId,
+            status: PlanStatus.ACTIVE,
+          },
         },
-      };
+      });
     }
 
     if (query.search) {
-      const searchFilter = [
-        { name: { contains: query.search, mode: 'insensitive' } },
-        { clientCode: { contains: query.search, mode: 'insensitive' } },
-      ];
-      if (where.OR) {
-        where.AND = [{ OR: where.OR }, { OR: searchFilter }];
-        delete where.OR;
-      } else {
-        where.OR = searchFilter;
-      }
+      andFilters.push({
+        OR: [
+          { name: { contains: query.search, mode: 'insensitive' } },
+          { clientCode: { contains: query.search, mode: 'insensitive' } },
+        ],
+      });
+    }
+
+    if (andFilters.length > 0) {
+      where.AND = andFilters;
     }
 
     // 3. Query Database (page + total count)
@@ -222,6 +243,13 @@ export class ClientService {
                   id: true,
                   name: true,
                   whatsappNo: true,
+                  whatsappConsent: true,
+                  user: {
+                    select: {
+                      phone: true,
+                      email: true,
+                    },
+                  },
                 },
               },
             },
@@ -342,6 +370,25 @@ export class ClientService {
 
     const allowedTabs = await this.resolveAllowedTabs(client, userId, roleId, roleKey);
 
+    const departmentsMap = new Map<string, { id: string; name: string; code?: string }>();
+    const therapistsMap = new Map<string, { id: string; name: string; designation?: string | null }>();
+    for (const plan of client.plans || []) {
+      if (plan.department && !departmentsMap.has(plan.department.id)) {
+        departmentsMap.set(plan.department.id, {
+          id: plan.department.id,
+          name: plan.department.name,
+          code: plan.department.code,
+        });
+      }
+      if (plan.therapist?.user && !therapistsMap.has(plan.therapist.id)) {
+        therapistsMap.set(plan.therapist.id, {
+          id: plan.therapist.id,
+          name: plan.therapist.user.name,
+          designation: (plan.therapist as any).designation ?? null,
+        });
+      }
+    }
+
     return {
       id: client.id,
       clientCode: client.clientCode,
@@ -351,6 +398,8 @@ export class ClientService {
       status: client.status,
       branchId: client.branchId,
       branch: client.branch,
+      departments: Array.from(departmentsMap.values()),
+      therapists: Array.from(therapistsMap.values()),
       allowedTabs,
     };
   }
@@ -549,6 +598,15 @@ export class ClientService {
       throw new ForbiddenException('Cannot update client in an unassigned branch');
     }
 
+    if (roleKey === RoleKey.THERAPIST) {
+      await this.accessService.assertTherapistClientAccess(
+        client.id,
+        client.branchId,
+        userId,
+        userBranchIds,
+      );
+    }
+
     // Manager cannot edit clinical caseHistory
     if (roleKey === RoleKey.MANAGER && dto.caseHistory !== undefined) {
       delete dto.caseHistory;
@@ -601,6 +659,15 @@ export class ClientService {
       throw new ForbiddenException('Cannot delete client in an unassigned branch');
     }
 
+    if (roleKey === RoleKey.THERAPIST) {
+      await this.accessService.assertTherapistClientAccess(
+        client.id,
+        client.branchId,
+        userId,
+        userBranchIds,
+      );
+    }
+
     return this.prisma.$transaction(async (tx) => {
       await this.versionService.recordDelete(
         {
@@ -641,6 +708,7 @@ export class ClientService {
             therapist: {
               select: {
                 id: true,
+                designation: true,
                 user: { select: { id: true, name: true, email: true } },
               },
             },
@@ -653,8 +721,10 @@ export class ClientService {
                 id: true,
                 name: true,
                 whatsappNo: true,
+                whatsappConsent: true,
+                emailConsent: true,
                 userId: true,
-                user: { select: { id: true, email: true } },
+                user: { select: { id: true, email: true, phone: true } },
               },
             },
           },
@@ -672,10 +742,17 @@ export class ClientService {
       if (!isMyChild) {
         throw new ForbiddenException('You do not have access to this client profile');
       }
-    } else if (roleKey === RoleKey.MANAGER || roleKey === RoleKey.THERAPIST) {
+    } else if (roleKey === RoleKey.MANAGER) {
       if (!userBranchIds.includes(client.branchId)) {
         throw new ForbiddenException('You do not have access to clients from this branch');
       }
+    } else if (roleKey === RoleKey.THERAPIST) {
+      await this.accessService.assertTherapistClientAccess(
+        client.id,
+        client.branchId,
+        userId,
+        userBranchIds,
+      );
     }
 
     return client;

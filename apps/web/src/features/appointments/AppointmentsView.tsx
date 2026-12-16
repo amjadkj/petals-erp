@@ -94,9 +94,17 @@ export function AppointmentsView() {
 
   // Load clients for appointment booking modal
   const { data: clientsData } = useQuery({
-    queryKey: ['all-clients-list'],
+    queryKey: ['all-clients-list', selectedBranchId],
     queryFn: async () => {
-      const res = await clientsApi.getClients({ page: 1, pageSize: 100 });
+      const params: Record<string, string | number> = {
+        page: 1,
+        pageSize: 100,
+        status: 'ACTIVE',
+      };
+      if (selectedBranchId && selectedBranchId !== 'ALL') {
+        params.branchId = selectedBranchId;
+      }
+      const res = await clientsApi.getClients(params);
       return res?.data ?? [];
     },
   });

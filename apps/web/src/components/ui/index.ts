@@ -18,6 +18,7 @@ export * from './EmptyState';
 export * from './Skeleton';
 export * from './Avatar';
 export * from './ConfirmDialog';
+export * from './DeleteConfirmDialog';
 export * from './Drawer';
 export * from './Badge';
 export * from './Tooltip';

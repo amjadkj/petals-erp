@@ -1,5 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { CommunicationService } from './communication.service';
+import { MetaWhatsAppProvider } from './providers/meta-whatsapp.provider';
+import * as crypto from 'crypto';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { CacheService } from '../common/redis/cache.service';
 import { CommunicationQueueService } from './communication-queue.service';
@@ -265,6 +267,91 @@ describe('CommunicationService', () => {
           recipient: '+919876543210',
         }),
       );
+    });
+
+    it('logs SENT with providerRef wa.me and skips queue on deliveryMode REDIRECT even when whatsappConsent is false', async () => {
+      prisma.client.findUnique.mockResolvedValue({
+        ...mockClient,
+        guardians: [
+          {
+            isPrimary: true,
+            guardian: {
+              id: 'guardian-1',
+              name: 'Rajesh Kumar',
+              whatsappNo: '9876543210',
+              whatsappConsent: false,
+              emailConsent: false,
+              user: { email: 'rajesh@example.com', phone: '9876543210' },
+            },
+          },
+        ],
+      });
+      prisma.communicationLog.create.mockResolvedValue({
+        id: 'log-redirect-1',
+        status: MessageStatus.SENT,
+        providerRef: 'wa.me',
+      });
+
+      const res = await service.sendMessage(
+        {
+          clientId: 'client-1',
+          channel: CommunicationChannel.WHATSAPP,
+          customMessage: 'Hello Rajesh, reminder for Aarav session tomorrow at 10:00 AM.',
+          deliveryMode: 'REDIRECT',
+        },
+        'user-dir',
+        RoleKey.DIRECTOR,
+        ['branch-1'],
+      );
+
+      expect(res.status).toBe(MessageStatus.SENT);
+      expect(res.providerRef).toBe('wa.me');
+      expect(prisma.communicationLog.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          clientId: 'client-1',
+          recipient: '9876543210',
+          status: MessageStatus.SENT,
+          providerRef: 'wa.me',
+        }),
+      });
+      expect(queueService.addJob).not.toHaveBeenCalled();
+    });
+
+    it('MetaWhatsAppProvider sends template request and verifies webhook signatures', async () => {
+      const provider = new MetaWhatsAppProvider({
+        accessToken: 'token-123',
+        phoneNumberId: 'phone-id-1',
+        appSecret: 'secret-abc',
+      });
+
+      const fetchSpy = jest.spyOn(global, 'fetch' as any).mockResolvedValue({
+        ok: true,
+        json: async () => ({ messages: [{ id: 'wamid.12345' }] }),
+      } as any);
+
+      const result = await provider.sendMessage({
+        to: '9876543210',
+        templateName: 'appointment_reminder',
+        language: 'en',
+        parameters: { '1': 'Rajesh', '2': 'Aarav' },
+      });
+
+      expect(result).toEqual({
+        providerRef: 'wamid.12345',
+        status: MessageStatus.SENT,
+      });
+      expect(fetchSpy).toHaveBeenCalledWith(
+        'https://graph.facebook.com/v21.0/phone-id-1/messages',
+        expect.objectContaining({ method: 'POST' }),
+      );
+      fetchSpy.mockRestore();
+
+      const raw = JSON.stringify({ event: 'delivered' });
+      const sig =
+        'sha256=' +
+        crypto.createHmac('sha256', 'secret-abc').update(raw).digest('hex');
+      expect(provider.verifyWebhookSignature(raw, sig)).toBe(true);
+      expect(provider.verifyWebhookSignature(raw, 'sha256=invalid')).toBe(false);
     });
   });
 

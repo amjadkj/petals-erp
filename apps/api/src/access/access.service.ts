@@ -6,7 +6,8 @@ import {
 import { PrismaService } from '../common/prisma';
 import { CacheService } from '../common/redis';
 import { AuditService } from '../audit/audit.service';
-import { RoleKey, AppModule, PermissionAction, PermissionScope } from '@petals/types';
+import { RoleKey, AppModule, PermissionAction, PermissionScope, PlanStatus } from '@petals/types';
+import { RequestContext } from '../common/context/request-context';
 
 export interface ResolvedModulePermissions {
   enabled: boolean;
@@ -161,14 +162,23 @@ export class AccessService {
       return cached;
     }
 
+    let resolvedRoleId = roleId;
+    if (!resolvedRoleId) {
+      const user = await this.prisma.unscopedClient.user.findUnique({
+        where: { id: userId },
+        select: { roleId: true },
+      });
+      resolvedRoleId = user?.roleId ?? '';
+    }
+
     // 1. Fetch role modules
     const roleModules = await this.prisma.unscopedClient.roleModule.findMany({
-      where: { roleId },
+      where: { roleId: resolvedRoleId },
     });
 
     // 2. Fetch role permissions
     const rolePermissions = await this.prisma.unscopedClient.rolePermission.findMany({
-      where: { roleId },
+      where: { roleId: resolvedRoleId },
     });
 
     // 3. Fetch user overrides
@@ -612,6 +622,76 @@ export class AccessService {
       default:
         return null;
     }
+  }
+
+  /**
+   * Resolves whether a Therapist user has CLIENTS.VIEW_ALL or is restricted to
+   * clients assigned via an active TreatmentPlan.
+   */
+  async getTherapistClientScope(
+    userId: string,
+    roleId?: string,
+  ): Promise<{ viewAll: boolean; employeeId: string | null }> {
+    const resolvedRoleId = roleId || RequestContext.current()?.roleId || '';
+    const perm = await this.resolvePermission(
+      userId,
+      resolvedRoleId,
+      RoleKey.THERAPIST,
+      AppModule.CLIENTS,
+      PermissionAction.VIEW,
+    );
+
+    if (perm.allowed && perm.scope === PermissionScope.ALL) {
+      return { viewAll: true, employeeId: null };
+    }
+
+    const emp = await this.prisma.unscopedClient.employee.findUnique({
+      where: { userId },
+      select: { id: true },
+    });
+
+    return { viewAll: false, employeeId: emp?.id ?? null };
+  }
+
+  /**
+   * Ensures a Therapist user can access a specific client:
+   * 1. Client must be in the therapist's assigned branches.
+   * 2. Unless CLIENTS.VIEW_ALL is granted, the therapist must have an ACTIVE TreatmentPlan for the client.
+   */
+  async assertTherapistClientAccess(
+    clientId: string,
+    clientBranchId: string,
+    userId: string,
+    userBranchIds: string[],
+    roleId?: string,
+  ): Promise<{ viewAll: boolean; employeeId: string | null }> {
+    if (!userBranchIds.includes(clientBranchId)) {
+      throw new ForbiddenException('You do not have access to clients from this branch');
+    }
+
+    const scope = await this.getTherapistClientScope(userId, roleId);
+    if (scope.viewAll) {
+      return scope;
+    }
+
+    if (!scope.employeeId) {
+      throw new ForbiddenException('Therapist employee profile not found');
+    }
+
+    const assignedPlan = await this.prisma.unscopedClient.treatmentPlan.findFirst({
+      where: {
+        clientId,
+        therapistId: scope.employeeId,
+        status: PlanStatus.ACTIVE,
+      },
+      select: { id: true },
+    });
+
+    if (!assignedPlan) {
+      throw new ForbiddenException('You do not have access to this client');
+    }
+
+    return scope;
   }
 
   /**

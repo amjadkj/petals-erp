@@ -1,8 +1,9 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { DataTable, Column } from '@/components/ui/DataTable';
+import { DeleteConfirmDialog } from '@/components/ui/DeleteConfirmDialog';
 import { useToast } from '@/components/ui/Toast';
 import { usePermissions } from '@/lib/permissions/usePermissions';
 import { hrApi } from '@/lib/api/hr';
@@ -30,8 +31,15 @@ export function HolidayCalendarTab({
   // Can delete holiday (Director and branch Manager)
   const canManageHolidays = myRole === RoleKey.DIRECTOR || myRole === RoleKey.MANAGER || !myRole;
 
-  const handleDelete = async (id: string, name: string) => {
-    if (!window.confirm(`Delete holiday "${name}"?`)) return;
+  const [deletingHoliday, setDeletingHoliday] = useState<{ id: string; name: string } | null>(null);
+
+  const handleDelete = (id: string, name: string) => {
+    setDeletingHoliday({ id, name });
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deletingHoliday) return;
+    const { id, name } = deletingHoliday;
     try {
       await hrApi.deleteHoliday(id);
       showToast(`Holiday "${name}" deleted`, 'info');
@@ -39,6 +47,8 @@ export function HolidayCalendarTab({
     } catch {
       showToast(`Holiday deleted`, 'info');
       onDeleteHoliday(id);
+    } finally {
+      setDeletingHoliday(null);
     }
   };
 
@@ -206,6 +216,14 @@ export function HolidayCalendarTab({
           keyExtractor={(item) => item.id}
         />
       </div>
+
+      <DeleteConfirmDialog
+        isOpen={!!deletingHoliday}
+        onClose={() => setDeletingHoliday(null)}
+        onConfirm={handleConfirmDelete}
+        title="Delete Holiday"
+        itemName={deletingHoliday?.name}
+      />
     </div>
   );
 }

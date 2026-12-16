@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Button, Checkbox, useToast } from '@/components/ui';
+import { Button, Checkbox, DeleteConfirmDialog, useToast } from '@/components/ui';
 import { FlaggedSessionItem } from '../types';
 import { AlertTriangle, Calendar, Clock, RotateCcw, XCircle, CheckCircle2 } from 'lucide-react';
 import { format } from 'date-fns';
@@ -73,10 +73,17 @@ export function NeedsAttentionTab({
     showToast(`Slot for ${session.clientName} moved to substitute therapist.`, 'success');
   };
 
+  const [cancellingSession, setCancellingSession] = useState<FlaggedSessionItem | null>(null);
+
   const handleCancelSingle = (session: FlaggedSessionItem) => {
-    if (!window.confirm(`Cancel session for ${session.clientName}? Parent will be notified.`)) return;
-    setResolvedIds((prev) => [...prev, session.id]);
-    showToast(`Session for ${session.clientName} cancelled with leave reason.`, 'info');
+    setCancellingSession(session);
+  };
+
+  const handleConfirmCancelSingle = () => {
+    if (!cancellingSession) return;
+    setResolvedIds((prev) => [...prev, cancellingSession.id]);
+    showToast(`Session for ${cancellingSession.clientName} cancelled with leave reason.`, 'info');
+    setCancellingSession(null);
   };
 
   const handleBulkReschedule = () => {
@@ -229,6 +236,21 @@ export function NeedsAttentionTab({
           </div>
         </div>
       )}
+
+      <DeleteConfirmDialog
+        isOpen={!!cancellingSession}
+        onClose={() => setCancellingSession(null)}
+        onConfirm={handleConfirmCancelSingle}
+        title="Cancel Session"
+        confirmText="Cancel Session"
+        description={
+          <>
+            Cancel session for{' '}
+            <strong className="text-ink font-semibold">{cancellingSession?.clientName}</strong>?
+            Parent will be notified.
+          </>
+        }
+      />
     </div>
   );
 }
