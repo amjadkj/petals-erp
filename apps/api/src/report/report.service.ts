@@ -198,13 +198,12 @@ export class ReportService {
     } else if (roleKey === RoleKey.THERAPIST) {
       const { viewAll, employeeId } = await this.getTherapistScope(userId);
       if (!viewAll) {
-        if (!employeeId || (query.authorId && query.authorId !== employeeId)) {
+        if (!employeeId) {
           return {
             data: [],
             meta: buildOffsetMeta(0, page, pageSize),
           };
         }
-        where.authorId = employeeId;
         where.client = {
           branchId: { in: userBranchIds },
           deletedAt: null,
@@ -316,15 +315,12 @@ export class ReportService {
       }
       where.sharedWithParent = true;
     } else if (roleKey === RoleKey.THERAPIST) {
-      const { viewAll, employeeId } = await this.assertTherapistClientAccess(
+      await this.assertTherapistClientAccess(
         clientId,
         client.branchId,
         userId,
         userBranchIds,
       );
-      if (!viewAll && employeeId) {
-        where.authorId = employeeId;
-      }
     } else if (roleKey === RoleKey.MANAGER) {
       if (!userBranchIds.includes(client.branchId)) {
         throw new ForbiddenException('You do not have access to this client branch');
@@ -377,15 +373,12 @@ export class ReportService {
       }
       where.sharedWithParent = true;
     } else if (roleKey === RoleKey.THERAPIST) {
-      const { viewAll, employeeId } = await this.assertTherapistClientAccess(
+      await this.assertTherapistClientAccess(
         clientId,
         client.branchId,
         userId,
         userBranchIds,
       );
-      if (!viewAll && employeeId) {
-        where.authorId = employeeId;
-      }
     } else if (roleKey === RoleKey.MANAGER) {
       if (!userBranchIds.includes(client.branchId)) {
         throw new ForbiddenException('You do not have access to this client branch');
@@ -444,15 +437,12 @@ export class ReportService {
         throw new ForbiddenException('You do not have access to this report');
       }
     } else if (roleKey === RoleKey.THERAPIST) {
-      const { viewAll, employeeId } = await this.assertTherapistClientAccess(
+      await this.assertTherapistClientAccess(
         report.clientId,
         report.client.branchId,
         userId,
         userBranchIds,
       );
-      if (!viewAll && report.authorId !== employeeId) {
-        throw new ForbiddenException('You can only view your own cases');
-      }
     } else if (roleKey === RoleKey.MANAGER) {
       if (!userBranchIds.includes(report.client.branchId)) {
         throw new ForbiddenException('You do not have access to this branch');
@@ -662,8 +652,12 @@ export class ReportService {
     roleKey: RoleKey,
     userBranchIds: string[],
   ) {
-    if (roleKey !== RoleKey.DIRECTOR && roleKey !== RoleKey.MANAGER) {
-      throw new ForbiddenException('Only Director and Manager can access the global due reports dashboard');
+    if (
+      roleKey !== RoleKey.DIRECTOR &&
+      roleKey !== RoleKey.MANAGER &&
+      roleKey !== RoleKey.THERAPIST
+    ) {
+      throw new ForbiddenException('You do not have access to due reports');
     }
 
     const page = query.page ?? 1;
@@ -679,6 +673,31 @@ export class ReportService {
 
     if (roleKey === RoleKey.MANAGER) {
       where.client = { branchId: { in: userBranchIds } };
+    } else if (roleKey === RoleKey.THERAPIST) {
+      const { viewAll, employeeId } = await this.getTherapistScope(_userId);
+      if (!viewAll) {
+        if (!employeeId) {
+          return {
+            data: [],
+            meta: buildOffsetMeta(0, page, pageSize),
+          };
+        }
+        where.client = {
+          branchId: { in: userBranchIds },
+          deletedAt: null,
+          plans: {
+            some: {
+              therapistId: employeeId,
+              status: PlanStatus.ACTIVE,
+            },
+          },
+        };
+      } else {
+        where.client = {
+          branchId: { in: userBranchIds },
+          deletedAt: null,
+        };
+      }
     } else if (query.branchId) {
       where.client = { branchId: query.branchId };
     }

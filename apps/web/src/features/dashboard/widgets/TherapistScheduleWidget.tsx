@@ -19,13 +19,7 @@ interface TherapistScheduleWidgetProps {
   sessions?: TherapistSessionItem[];
 }
 
-const DEFAULT_THERAPIST_SESSIONS: TherapistSessionItem[] = [
-  { id: '1', clientId: 'c1', clientName: 'Aadhya Nair', clientCode: 'PN-001', startsAt: '2026-11-12T09:00:00Z', endsAt: '2026-11-12T09:45:00Z', status: 'attended' },
-  { id: '2', clientId: 'c2', clientName: 'Vihaan Sharma', clientCode: 'PN-004', startsAt: '2026-11-12T10:30:00Z', endsAt: '2026-11-12T11:15:00Z', status: 'scheduled' },
-  { id: '3', clientId: 'c3', clientName: 'Diya Patel', clientCode: 'PN-018', startsAt: '2026-11-12T14:00:00Z', endsAt: '2026-11-12T14:45:00Z', status: 'scheduled' },
-];
-
-export function TherapistScheduleWidget({ sessions = DEFAULT_THERAPIST_SESSIONS }: TherapistScheduleWidgetProps) {
+export function TherapistScheduleWidget({ sessions = [] }: TherapistScheduleWidgetProps) {
   return (
     <div className="bg-white border border-[#E6D8F1]/60 rounded-card p-5 flex flex-col justify-between h-full">
       <div>

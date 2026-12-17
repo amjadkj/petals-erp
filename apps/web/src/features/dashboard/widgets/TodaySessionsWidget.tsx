@@ -19,15 +19,7 @@ interface TodaySessionsWidgetProps {
   sessions?: TodaySessionItem[];
 }
 
-const DEFAULT_SESSIONS: TodaySessionItem[] = [
-  { id: '1', time: '09:00 AM', clientName: 'Aadhya Nair', clientCode: 'PN-001', therapy: 'Speech Therapy', therapistName: 'Dr. Ananya S.', status: 'attended' },
-  { id: '2', time: '10:00 AM', clientName: 'Vihaan Sharma', clientCode: 'PN-004', therapy: 'Occupational Therapy', therapistName: 'Rajesh M.', status: 'attended' },
-  { id: '3', time: '11:00 AM', clientName: 'Arjun Das', clientCode: 'PN-012', therapy: 'Behavioural Therapy', therapistName: 'Kavitha S.', status: 'scheduled' },
-  { id: '4', time: '02:00 PM', clientName: 'Diya Patel', clientCode: 'PN-018', therapy: 'Speech Therapy', therapistName: 'Dr. Ananya S.', status: 'scheduled' },
-  { id: '5', time: '03:30 PM', clientName: 'Kabir Verma', clientCode: 'PN-022', therapy: 'Special Education', therapistName: 'Priya I.', status: 'cancelled' },
-];
-
-export function TodaySessionsWidget({ sessions = DEFAULT_SESSIONS }: TodaySessionsWidgetProps) {
+export function TodaySessionsWidget({ sessions = [] }: TodaySessionsWidgetProps) {
   return (
     <div className="bg-white border border-[#E6D8F1]/60 rounded-card p-5 flex flex-col justify-between h-full">
       <div>

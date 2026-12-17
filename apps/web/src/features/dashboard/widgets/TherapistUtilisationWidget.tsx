@@ -15,14 +15,7 @@ interface TherapistUtilisationWidgetProps {
   data?: TherapistUtilisationRow[];
 }
 
-const DEFAULT_THERAPISTS: TherapistUtilisationRow[] = [
-  { id: '1', name: 'Dr. Ananya Sharma', department: 'Speech Therapy', bookedHours: 6.5, totalHours: 8 },
-  { id: '2', name: 'Rajesh Menon', department: 'Occupational Therapy', bookedHours: 5.0, totalHours: 8 },
-  { id: '3', name: 'Kavitha Sundaram', department: 'Behavioural Therapy', bookedHours: 7.0, totalHours: 8 },
-  { id: '4', name: 'Priya Iyer', department: 'Special Education', bookedHours: 4.5, totalHours: 8 },
-];
-
-export function TherapistUtilisationWidget({ data = DEFAULT_THERAPISTS }: TherapistUtilisationWidgetProps) {
+export function TherapistUtilisationWidget({ data = [] }: TherapistUtilisationWidgetProps) {
   return (
     <div className="bg-white border border-[#E6D8F1]/60 rounded-card p-5 flex flex-col justify-between h-full">
       <div>
@@ -48,24 +41,30 @@ export function TherapistUtilisationWidget({ data = DEFAULT_THERAPISTS }: Therap
         </div>
 
         <div className="space-y-4">
-          {data.map((therapist) => (
-            <div key={therapist.id} className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs md:text-sm">
-                <div className="flex items-center gap-2">
-                  <span className="font-semibold text-ink">{therapist.name}</span>
-                  <span className="text-gray-400">·</span>
-                  <span className="text-gray-500 text-xs">{therapist.department}</span>
-                </div>
-                <span className="font-medium text-purple-800 text-xs md:text-sm">
-                  {therapist.bookedHours} / {therapist.totalHours}h
-                </span>
-              </div>
-              <ProgressBar
-                value={therapist.bookedHours}
-                max={therapist.totalHours}
-              />
+          {data.length === 0 ? (
+            <div className="py-8 text-center text-sm text-gray-500">
+              No therapist sessions booked today.
             </div>
-          ))}
+          ) : (
+            data.map((therapist) => (
+              <div key={therapist.id} className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs md:text-sm">
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold text-ink">{therapist.name}</span>
+                    <span className="text-gray-400">·</span>
+                    <span className="text-gray-500 text-xs">{therapist.department}</span>
+                  </div>
+                  <span className="font-medium text-purple-800 text-xs md:text-sm">
+                    {therapist.bookedHours} / {therapist.totalHours}h
+                  </span>
+                </div>
+                <ProgressBar
+                  value={therapist.bookedHours}
+                  max={therapist.totalHours}
+                />
+              </div>
+            ))
+          )}
         </div>
       </div>
     </div>

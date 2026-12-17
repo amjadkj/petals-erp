@@ -88,6 +88,12 @@ describe('DashboardService (Unit)', () => {
         treatmentPlan: {
           findMany: jest.fn().mockResolvedValue([{ clientId: 'c-1' }, { clientId: 'c-2' }]),
         },
+        leaveRequest: {
+          count: jest.fn().mockResolvedValue(0),
+        },
+        goal: {
+          count: jest.fn().mockResolvedValue(0),
+        },
         clientGuardian: {
           findMany: jest.fn().mockResolvedValue([
             {

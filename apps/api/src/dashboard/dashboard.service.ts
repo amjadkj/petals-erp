@@ -8,6 +8,7 @@ import {
   AppointmentStatus,
   ClientStatus,
   InvoiceStatus,
+  LeaveStatus,
   ReportStatus,
   LeadStage,
   PlanStatus,
@@ -58,6 +59,7 @@ export class DashboardService {
 
     const { todayStart, todayEnd, weekStart, monthStart, todayDate } = this.getDateWindows();
     const branchFilter = branchKey !== 'all' ? { branchId: branchKey } : {};
+    const clientBranchFilter = branchKey !== 'all' ? { client: { branchId: branchKey } } : {};
     const invoiceBranchFilter = branchKey !== 'all' ? { invoice: { branchId: branchKey } } : {};
 
     // 2. Parallel fixed aggregate queries
@@ -66,6 +68,7 @@ export class DashboardService {
       cancelledCount,
       scheduledCount,
       activeClientsCount,
+      newClientsThisMonthCount,
       todayPayments,
       weekPayments,
       monthPayments,
@@ -74,6 +77,7 @@ export class DashboardService {
       staffPresentCount,
       newLeadsCount,
       topLeads,
+      operationalWidgets,
     ] = await Promise.all([
       // Sessions today
       this.prisma.unscopedClient.appointment.count({
@@ -102,6 +106,14 @@ export class DashboardService {
         where: {
           ...branchFilter,
           status: ClientStatus.ACTIVE,
+          deletedAt: null,
+        },
+      }),
+      // New clients registered this month
+      this.prisma.unscopedClient.client.count({
+        where: {
+          ...branchFilter,
+          createdAt: { gte: monthStart },
           deletedAt: null,
         },
       }),
@@ -141,6 +153,7 @@ export class DashboardService {
       // Overdue reports
       this.prisma.unscopedClient.report.count({
         where: {
+          ...clientBranchFilter,
           status: { in: [ReportStatus.DRAFT, ReportStatus.SUBMITTED] },
           dueOn: { lt: todayStart },
           deletedAt: null,
@@ -177,6 +190,7 @@ export class DashboardService {
           createdAt: true,
         },
       }),
+      this.getOperationalWidgetsData(branchFilter, clientBranchFilter, todayStart),
     ]);
 
     const totalTodaySessions = attendedCount + scheduledCount + cancelledCount;
@@ -196,6 +210,7 @@ export class DashboardService {
         total: totalTodaySessions,
       },
       activeClients: activeClientsCount,
+      newClientsThisMonth: newClientsThisMonthCount,
       revenue: {
         today: Number(todayPayments._sum.amount || 0),
         thisWeek: Number(weekPayments._sum.amount || 0),
@@ -208,6 +223,7 @@ export class DashboardService {
       overdueReports: overdueReportsCount,
       staffPresent: staffPresentCount,
       therapistUtilisation,
+      ...operationalWidgets,
       leads: {
         newCount: newLeadsCount,
         recent: topLeads,
@@ -245,6 +261,7 @@ export class DashboardService {
 
     const { todayStart, todayEnd, todayDate } = this.getDateWindows();
     const branchFilter = { branchId };
+    const clientBranchFilter = { client: { branchId } };
 
     // Operational view queries (STRICTLY NO P&L / REVENUE)
     const [
@@ -257,6 +274,7 @@ export class DashboardService {
       staffPresentCount,
       newLeadsCount,
       topLeads,
+      operationalWidgets,
     ] = await Promise.all([
       this.prisma.unscopedClient.appointment.count({
         where: {
@@ -328,6 +346,7 @@ export class DashboardService {
           createdAt: true,
         },
       }),
+      this.getOperationalWidgetsData(branchFilter, clientBranchFilter, todayStart),
     ]);
 
     const totalTodaySessions = attendedCount + scheduledCount + cancelledCount;
@@ -351,6 +370,7 @@ export class DashboardService {
       overdueReports: overdueReportsCount,
       staffPresent: staffPresentCount,
       therapistUtilisation,
+      ...operationalWidgets,
       leads: {
         newCount: newLeadsCount,
         recent: topLeads,
@@ -386,6 +406,7 @@ export class DashboardService {
       todaySessions,
       pendingReportsCount,
       pendingReports,
+      goalsNeedingUpdateCount,
     ] = await Promise.all([
       // Total active clients assigned to this therapist
       this.prisma.unscopedClient.treatmentPlan.findMany({
@@ -449,14 +470,35 @@ export class DashboardService {
           client: { select: { name: true, clientCode: true } },
         },
       }),
+      // Active goals needing progress updates
+      this.prisma.unscopedClient.goal.count({
+        where: {
+          deletedAt: null,
+          status: { in: ['NOT_STARTED', 'IN_PROGRESS'] },
+          plan: {
+            therapistId,
+            status: PlanStatus.ACTIVE,
+          },
+        },
+      }),
     ]);
 
     return {
       role: RoleKey.THERAPIST,
       totalClients: totalClientsCount.length,
       todayScheduleCount,
-      todaySessions,
+      todaySessions: todaySessions.map((s) => ({
+        id: s.id,
+        clientId: s.clientId || '',
+        clientName: s.client?.name || 'Client',
+        clientCode: s.client?.clientCode || undefined,
+        startsAt: s.startsAt,
+        endsAt: s.endsAt,
+        status: s.status,
+        cancelReason: s.cancelReason,
+      })),
       pendingReportsCount,
+      goalsNeedingUpdate: goalsNeedingUpdateCount,
       pendingReports: {
         items: pendingReports,
         link: '/api/v1/reports',
@@ -534,7 +576,12 @@ export class DashboardService {
           id: true,
           clientId: true,
           client: { select: { name: true } },
-          therapist: { select: { user: { select: { name: true } } } },
+          therapist: {
+            select: {
+              user: { select: { name: true } },
+              department: { select: { name: true } },
+            },
+          },
           startsAt: true,
           endsAt: true,
           status: true,
@@ -547,13 +594,144 @@ export class DashboardService {
       children: parentChildren.map((pc) => pc.client),
       totalSessions: totalSessionsCount,
       todaySessions,
-      upcomingSessions,
+      upcomingSessions: upcomingSessions.map((s) => ({
+        id: s.id,
+        childName: s.client?.name || 'Child',
+        therapistName: s.therapist?.user?.name || 'Therapist',
+        therapy: s.therapist?.department?.name || 'Therapy Session',
+        startsAt: s.startsAt,
+        endsAt: s.endsAt,
+        status: s.status,
+      })),
     };
   }
 
   // ─────────────────────────────────────────────────────────────
   // HELPERS
   // ─────────────────────────────────────────────────────────────
+
+  private async getOperationalWidgetsData(
+    branchFilter: Record<string, any>,
+    clientBranchFilter: Record<string, any>,
+    todayStart: Date,
+  ) {
+    const todayEnd = new Date(todayStart);
+    todayEnd.setUTCHours(23, 59, 59, 999);
+
+    const [pendingLeaveRequestsCount, todayAppts, overdueReportRows] =
+      await Promise.all([
+        this.prisma.unscopedClient.leaveRequest.count({
+          where: {
+            status: LeaveStatus.PENDING,
+            ...(branchFilter.branchId
+              ? {
+                  employee: {
+                    user: { branches: { some: { branchId: branchFilter.branchId } } },
+                  },
+                }
+              : {}),
+          },
+        }),
+        this.prisma.unscopedClient.appointment.findMany({
+          where: {
+            ...branchFilter,
+            startsAt: { gte: todayStart, lte: todayEnd },
+          },
+          orderBy: { startsAt: 'asc' },
+          take: 20,
+          select: {
+            id: true,
+            startsAt: true,
+            endsAt: true,
+            status: true,
+            client: { select: { name: true, clientCode: true } },
+            lead: { select: { name: true } },
+            therapist: {
+              select: {
+                id: true,
+                user: { select: { name: true } },
+                department: { select: { name: true } },
+              },
+            },
+          },
+        }),
+        this.prisma.unscopedClient.report.findMany({
+          where: {
+            ...clientBranchFilter,
+            status: { in: [ReportStatus.DRAFT, ReportStatus.SUBMITTED] },
+            dueOn: { lt: todayStart },
+            deletedAt: null,
+          },
+          orderBy: { dueOn: 'asc' },
+          take: 10,
+          select: {
+            id: true,
+            title: true,
+            type: true,
+            dueOn: true,
+            client: { select: { name: true, clientCode: true } },
+            author: { select: { user: { select: { name: true } } } },
+          },
+        }),
+      ]);
+
+    const todaySessionList = todayAppts.map((appt) => ({
+      id: appt.id,
+      time: new Date(appt.startsAt).toLocaleTimeString('en-IN', {
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+      clientName: appt.client?.name || appt.lead?.name || 'Client',
+      clientCode: appt.client?.clientCode || undefined,
+      therapy: appt.therapist?.department?.name || 'Therapy',
+      therapistName: appt.therapist?.user?.name || 'Therapist',
+      status: String(appt.status).toLowerCase(),
+    }));
+
+    const utilMap = new Map<
+      string,
+      { id: string; name: string; department: string; bookedHours: number; totalHours: number }
+    >();
+    for (const appt of todayAppts) {
+      if (appt.status === AppointmentStatus.CANCELLED || !appt.therapist?.id) continue;
+      const hours = Math.max(
+        0,
+        (new Date(appt.endsAt).getTime() - new Date(appt.startsAt).getTime()) / 3600000,
+      );
+      const existing = utilMap.get(appt.therapist.id) || {
+        id: appt.therapist.id,
+        name: appt.therapist.user?.name || 'Therapist',
+        department: appt.therapist.department?.name || 'Clinical',
+        bookedHours: 0,
+        totalHours: 8,
+      };
+      existing.bookedHours = Number((existing.bookedHours + hours).toFixed(1));
+      utilMap.set(appt.therapist.id, existing);
+    }
+
+    const overdueReportsList = overdueReportRows.map((rep) => ({
+      id: rep.id,
+      clientName: rep.client?.name || 'Client',
+      clientCode: rep.client?.clientCode || undefined,
+      type: String(rep.type).replace(/_/g, ' '),
+      therapistName: rep.author?.user?.name || 'Therapist',
+      dueDate: rep.dueOn
+        ? new Date(rep.dueOn).toLocaleDateString('en-IN', {
+            day: '2-digit',
+            month: 'short',
+            year: 'numeric',
+          })
+        : '—',
+      isOverdue: true,
+    }));
+
+    return {
+      pendingLeaveRequestsCount,
+      todaySessionList,
+      therapistUtilisationList: Array.from(utilMap.values()),
+      overdueReportsList,
+    };
+  }
 
   private getDateWindows() {
     const now = new Date();

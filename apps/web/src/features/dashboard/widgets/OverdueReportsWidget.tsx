@@ -19,13 +19,7 @@ interface OverdueReportsWidgetProps {
   reports?: OverdueReportItem[];
 }
 
-const DEFAULT_REPORTS: OverdueReportItem[] = [
-  { id: '1', clientName: 'Aadhya Nair', clientCode: 'PN-001', type: 'Progress Report', therapistName: 'Dr. Ananya S.', dueDate: '28 Oct 2026', isOverdue: true },
-  { id: '2', clientName: 'Vihaan Sharma', clientCode: 'PN-004', type: 'Assessment', therapistName: 'Rajesh M.', dueDate: '30 Oct 2026', isOverdue: true },
-  { id: '3', clientName: 'Arjun Das', clientCode: 'PN-012', type: 'Treatment Plan', therapistName: 'Kavitha S.', dueDate: '02 Nov 2026', isOverdue: true },
-];
-
-export function OverdueReportsWidget({ reports = DEFAULT_REPORTS }: OverdueReportsWidgetProps) {
+export function OverdueReportsWidget({ reports = [] }: OverdueReportsWidgetProps) {
   const [remindedMap, setRemindedMap] = useState<Record<string, boolean>>({});
   const { showToast } = useToast();
 

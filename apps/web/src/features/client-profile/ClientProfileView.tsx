@@ -8,6 +8,7 @@ import { useParams, useSearchParams } from 'next/navigation';
 import { usePageTitle } from '@/lib/context/PageTitleContext';
 import { usePermissions } from '@/lib/permissions/usePermissions';
 import { clientsApi, ClientProfileHeader } from '@/lib/api/clients';
+import { reportsApi } from '@/lib/api/reports';
 import { useBranches, useDepartments } from '@/lib/api/masterData';
 import { employeesApi } from '@/lib/api/employees';
 import { ProfileHeader } from './ProfileHeader';
@@ -165,6 +166,16 @@ export function ClientProfileView() {
     enabled: !!clientId && (activeTab === 'progress' || activeTab === 'sessions'),
   });
 
+  // Fetch client reports (lazy: only when activeTab === 'reports')
+  const { data: clientReports, refetch: refetchReports } = useQuery({
+    queryKey: ['client-reports', clientId],
+    queryFn: async () => {
+      const res = await reportsApi.getClientReports(clientId, { pageSize: '50' });
+      return res?.data ?? [];
+    },
+    enabled: !!clientId && activeTab === 'reports',
+  });
+
   const branchName =
     branches?.find((b) => b.id === clientResponse?.branchId)?.name ||
     'Clinic Facility';
@@ -236,10 +247,12 @@ export function ClientProfileView() {
     queryClient.invalidateQueries({ queryKey: ['client-payments', clientId] });
     queryClient.invalidateQueries({ queryKey: ['client-sessions', clientId] });
     queryClient.invalidateQueries({ queryKey: ['client-goals', clientId] });
+    queryClient.invalidateQueries({ queryKey: ['client-reports', clientId] });
     refetchClient();
     refetchAssessments();
     refetchPlans();
     refetchGoals();
+    refetchReports();
   };
 
   return (
@@ -316,7 +329,7 @@ export function ClientProfileView() {
         {activeTab === 'reports' && (
           <ReportsTab
             clientId={clientId}
-            reports={[]}
+            reports={clientReports || []}
             role={role}
             onRefresh={handleRefreshAll}
           />

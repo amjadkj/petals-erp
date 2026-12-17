@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
   Button,
@@ -15,6 +15,7 @@ import {
 } from '@petals/types';
 import type { ReportItemDto, ReportActivityItem } from '@/lib/api/reports';
 import { reportsApi } from '@/lib/api/reports';
+import { usePermissions } from '@/lib/permissions/usePermissions';
 import { ShareReportModal } from './ShareReportModal';
 import { ReportVersionHistoryDrawer } from './ReportVersionHistoryDrawer';
 import {
@@ -39,42 +40,25 @@ interface ReportEditorProps {
   activities?: ReportActivityItem[];
 }
 
-const defaultFallbackReport: ReportItemDto = {
-  id: 'rep-default',
-  clientId: 'c1',
-  client: {
-    id: 'c1',
-    name: 'Aadhya Nair',
-    clientCode: 'PTL-001',
-  },
-  title: 'Progress Evaluation Report',
-  type: ReportType.PROGRESS,
-  status: ReportStatus.SUBMITTED,
-  dueOn: new Date().toISOString(),
-  sharedWithParent: false,
-  authorId: 'u1',
-  authorName: 'Anu Menon',
-  createdAt: new Date().toISOString(),
-};
-
 export function ReportEditor({
   initialReport,
   reportId,
   roleKey,
   activities = [],
 }: ReportEditorProps) {
-  const activeReport = initialReport ?? { ...defaultFallbackReport, id: reportId || defaultFallbackReport.id };
-  const [report, setReport] = useState<ReportItemDto>(activeReport);
-  const [title, setTitle] = useState(activeReport.title);
-  const [type, setType] = useState<ReportType>(activeReport.type);
+  const { myRole } = usePermissions();
+  const effectiveRole = roleKey ?? myRole;
+
+  const [report, setReport] = useState<ReportItemDto | null>(initialReport ?? null);
+  const [title, setTitle] = useState(initialReport?.title ?? '');
+  const [type, setType] = useState<ReportType>(initialReport?.type ?? ReportType.PROGRESS);
   const [dueOn, setDueOn] = useState(
-    activeReport.dueOn ? activeReport.dueOn.split('T')[0] : '',
+    initialReport?.dueOn ? initialReport.dueOn.split('T')[0] : '',
   );
-  const [content, setContent] = useState(
-    activeReport.content ??
-      `## Summary of Progress\n\nChild continues to demonstrate encouraging improvements in fine motor coordination and social engagement.\n\n### Clinical Observations\n- Active participation during targeted therapy tasks.\n- Sustained attention span increased from 10 to 18 minutes.\n\n### Recommendations & Next Steps\n1. Continue bi-weekly sessions focused on sensory modulation.\n2. Home practice activities shared with family.`,
-  );
-  const [fileUrl, setFileUrl] = useState(activeReport.fileUrl ?? '');
+  const [content, setContent] = useState(initialReport?.content ?? '');
+  const [fileUrl, setFileUrl] = useState(initialReport?.fileUrl ?? '');
+  const [isLoadingReport, setIsLoadingReport] = useState(!initialReport && !!reportId);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [isSaving, setIsSaving] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -86,13 +70,63 @@ export function ReportEditor({
     null,
   );
 
-  const isParent = roleKey === RoleKey.PARENT;
-  const isDirectorOrManager =
-    roleKey === RoleKey.DIRECTOR || roleKey === RoleKey.MANAGER;
+  const syncFormFromReport = (loaded: ReportItemDto) => {
+    setReport(loaded);
+    setTitle(loaded.title ?? '');
+    setType(loaded.type ?? ReportType.PROGRESS);
+    setDueOn(loaded.dueOn ? loaded.dueOn.split('T')[0] : '');
+    setContent(loaded.content ?? '');
+    setFileUrl(loaded.fileUrl ?? '');
+  };
 
-  const canEdit = !isParent && report.status !== ReportStatus.SHARED;
+  useEffect(() => {
+    if (initialReport) {
+      syncFormFromReport(initialReport);
+      setIsLoadingReport(false);
+      setLoadError(null);
+      return;
+    }
+    if (!reportId) {
+      setIsLoadingReport(false);
+      return;
+    }
+
+    let cancelled = false;
+    setIsLoadingReport(true);
+    setLoadError(null);
+
+    reportsApi
+      .getReport(reportId)
+      .then((res) => {
+        if (cancelled) return;
+        const loaded = (res as any)?.data ?? res;
+        if (loaded && loaded.id) {
+          syncFormFromReport(loaded as ReportItemDto);
+        } else {
+          setLoadError('Report not found');
+        }
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setLoadError(err instanceof Error ? err.message : 'Failed to load report');
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingReport(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [initialReport, reportId]);
+
+  const isParent = effectiveRole === RoleKey.PARENT;
+  const isDirectorOrManager =
+    effectiveRole === RoleKey.DIRECTOR || effectiveRole === RoleKey.MANAGER;
+
+  const canEdit = !isParent && report?.status !== ReportStatus.SHARED;
 
   const handleSaveDraft = async () => {
+    if (!report) return;
     try {
       setIsSaving(true);
       setMessage(null);
@@ -103,7 +137,7 @@ export function ReportEditor({
         content,
         fileUrl: fileUrl || null,
       });
-      setReport(res.data);
+      syncFormFromReport((res as any)?.data ?? res);
       setMessage({ type: 'success', text: 'Draft saved successfully.' });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to save report';
@@ -114,6 +148,7 @@ export function ReportEditor({
   };
 
   const handleSubmit = async () => {
+    if (!report) return;
     try {
       setIsSubmitting(true);
       setMessage(null);
@@ -125,7 +160,7 @@ export function ReportEditor({
         fileUrl: fileUrl || null,
         status: ReportStatus.SUBMITTED,
       });
-      setReport(res.data);
+      syncFormFromReport((res as any)?.data ?? res);
       setMessage({
         type: 'success',
         text: 'Report submitted for clinical review.',
@@ -139,13 +174,14 @@ export function ReportEditor({
   };
 
   const handleReview = async () => {
+    if (!report) return;
     try {
       setIsReviewing(true);
       setMessage(null);
       const res = await reportsApi.updateReport(report.id, {
         status: ReportStatus.REVIEWED,
       });
-      setReport(res.data);
+      syncFormFromReport((res as any)?.data ?? res);
       setMessage({
         type: 'success',
         text: 'Report reviewed and approved for parent sharing.',
@@ -159,11 +195,12 @@ export function ReportEditor({
   };
 
   const handleConfirmShare = async () => {
+    if (!report) return;
     try {
       setIsSharing(true);
       setMessage(null);
       const res = await reportsApi.shareReport(report.id);
-      setReport(res.data.report);
+      syncFormFromReport(res.data.report);
       setShareModalOpen(false);
       setMessage({
         type: 'success',
@@ -176,6 +213,36 @@ export function ReportEditor({
       setIsSharing(false);
     }
   };
+
+  if (isLoadingReport) {
+    return (
+      <div className="space-y-6 max-w-5xl mx-auto animate-pulse">
+        <div className="h-6 w-36 bg-gray-200 rounded" />
+        <div className="h-32 bg-white border border-[#E6D8F1]/60 rounded-card" />
+        <div className="h-80 bg-white border border-[#E6D8F1]/60 rounded-card" />
+      </div>
+    );
+  }
+
+  if (!report || loadError) {
+    return (
+      <div className="max-w-3xl mx-auto bg-white border border-[#E6D8F1]/60 rounded-card p-10 text-center space-y-3">
+        <h2 className="font-quicksand font-bold text-lg text-ink">
+          Unable to Load Clinical Report
+        </h2>
+        <p className="text-sm text-gray-500">
+          {loadError || 'The requested report could not be found.'}
+        </p>
+        <Link
+          href="/reports"
+          className="inline-flex items-center gap-1.5 text-sm font-semibold text-purple-600 hover:underline pt-2"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>Back to Reports</span>
+        </Link>
+      </div>
+    );
+  }
 
   const dueDate = report.dueOn ? new Date(report.dueOn) : null;
 
@@ -297,7 +364,7 @@ export function ReportEditor({
             <User className="w-4 h-4 text-gray-400" />
             <span>Author: </span>
             <span className="font-medium text-ink">
-              {report.author?.user?.name ?? 'Therapist'}
+              {report.author?.user?.name || report.authorName || 'Therapist'}
             </span>
           </div>
           <div className="flex items-center gap-2">

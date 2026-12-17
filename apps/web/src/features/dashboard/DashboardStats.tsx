@@ -62,7 +62,7 @@ export function DashboardStats({ role, metrics = {}, isLoading = false }: Dashbo
     const totalClients = metrics.totalClients ?? 0;
     const todayScheduleCount = metrics.todayScheduleCount ?? 0;
     const pendingReportsCount = metrics.pendingReportsCount ?? 0;
-    const goalsNeedingUpdate = metrics.goalsNeedingUpdate ?? 2;
+    const goalsNeedingUpdate = metrics.goalsNeedingUpdate ?? 0;
 
     return (
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -166,7 +166,7 @@ export function DashboardStats({ role, metrics = {}, isLoading = false }: Dashbo
   const totalSessions = today.total ?? (attended + scheduled + cancelled);
 
   const activeClients = metrics.activeClients ?? 0;
-  const newClientsThisMonth = metrics.newClientsThisMonth ?? 12;
+  const newClientsThisMonth = metrics.newClientsThisMonth ?? 0;
   const newLeads = metrics.leads?.newCount ?? 0;
 
   const rev = metrics.revenue ?? {};

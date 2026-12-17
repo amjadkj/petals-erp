@@ -27,7 +27,7 @@ export function LeadsHero({
       </div>
 
       <div className="flex items-center gap-3">
-        <Button
+        {/* <Button
           variant="outline"
           onClick={onExport}
           disabled={isExporting}
@@ -35,7 +35,7 @@ export function LeadsHero({
         >
           <Download className="w-4 h-4" />
           <span>{isExporting ? 'Exporting...' : 'Export'}</span>
-        </Button>
+        </Button> */}
 
         <Button
           variant="primary"

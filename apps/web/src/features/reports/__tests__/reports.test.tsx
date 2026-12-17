@@ -1,12 +1,30 @@
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { ReportsHero } from '../components/ReportsHero';
 import { ReportsStatCards } from '../components/ReportsStatCards';
 import { ReportsFilterBar } from '../components/ReportsFilterBar';
 import { ReportsTable } from '../components/ReportsTable';
+import { ReportEditor } from '../components/ReportEditor';
+import { reportsApi } from '@/lib/api/reports';
 import { RoleKey, ReportStatus, ReportType } from '@petals/types';
 import type { ReportItemDto } from '../types';
+
+vi.mock('@/lib/api/reports', () => ({
+  reportsApi: {
+    getReport: vi.fn(),
+    updateReport: vi.fn(),
+    shareReport: vi.fn(),
+  },
+}));
+
+vi.mock('@/lib/permissions/usePermissions', () => ({
+  usePermissions: () => ({
+    myRole: RoleKey.DIRECTOR,
+    can: () => true,
+    isModuleEnabled: () => true,
+  }),
+}));
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({
@@ -141,6 +159,55 @@ describe('Reports Feature Components', () => {
     expect(screen.getAllByText('Q2 OT Assessment')[0]).toBeInTheDocument();
     expect(screen.getAllByText(/Overdue by/)[0]).toBeInTheDocument();
     expect(screen.getAllByText('Send reminder')[0]).toBeInTheDocument();
+  });
+
+  it('ReportEditor fetches report from DB when reportId is passed and does not render dummy data', async () => {
+    vi.mocked(reportsApi.getReport).mockResolvedValue({
+      data: {
+        id: 'rep-db-1',
+        clientId: 'c-db-1',
+        title: 'Arjun Speech Progress',
+        type: ReportType.PROGRESS,
+        status: ReportStatus.DRAFT,
+        dueOn: '2026-12-24T00:00:00.000Z',
+        content: null,
+        sharedWithParent: false,
+        authorId: 'emp-1',
+        createdAt: '2026-12-17T00:00:00.000Z',
+        client: {
+          id: 'c-db-1',
+          name: 'Arjun',
+          clientCode: 'KOC-01-2026-0004',
+        },
+        author: {
+          id: 'emp-1',
+          employeeCode: 'EMP-01',
+          user: { id: 'u-1', name: 'Megna Menon' },
+        },
+      },
+    } as any);
+
+    render(<ReportEditor reportId="rep-db-1" />);
+
+    await waitFor(() => {
+      expect(reportsApi.getReport).toHaveBeenCalledWith('rep-db-1');
+      expect(screen.getByText('Arjun')).toBeInTheDocument();
+    });
+
+    expect(screen.getByText('Megna Menon')).toBeInTheDocument();
+    expect((screen.getByDisplayValue('Arjun Speech Progress') as HTMLInputElement).value).toBe(
+      'Arjun Speech Progress',
+    );
+    expect((screen.getByDisplayValue('2026-12-24') as HTMLInputElement).value).toBe(
+      '2026-12-24',
+    );
+
+    const textarea = screen.getByPlaceholderText(
+      /enter detailed clinical report text/i,
+    ) as HTMLTextAreaElement;
+    expect(textarea.value).toBe('');
+    expect(screen.queryByText('Aadhya Nair')).toBeNull();
+    expect(screen.queryByText('Anu Menon')).toBeNull();
   });
 });
 

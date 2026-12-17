@@ -19,9 +19,9 @@ interface CentrePulseWidgetProps {
 }
 
 export function CentrePulseWidget({
-  leadFollowupsCount = 6,
-  reportsDueCount = 4,
-  leaveRequestsCount = 2,
+  leadFollowupsCount = 0,
+  reportsDueCount = 0,
+  leaveRequestsCount = 0,
   items,
 }: CentrePulseWidgetProps) {
   const pulseItems: CentrePulseItem[] = items || [

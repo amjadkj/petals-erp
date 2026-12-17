@@ -34,31 +34,7 @@ export function ReportsTab({
     }
   };
 
-  const displayReports: Partial<ClinicalReportDto>[] =
-    reports.length > 0
-      ? reports
-      : [
-          {
-            id: 'r1',
-            clientId,
-            title: 'Initial Speech Assessment Report',
-            type: 'ASSESSMENT' as any,
-            status: ReportStatus.SHARED,
-            dueOn: '2026-10-20T00:00:00Z',
-            sharedWithParent: true,
-            authorName: 'Dr. Ananya Sharma',
-          },
-          {
-            id: 'r2',
-            clientId,
-            title: 'Monthly Progress Summary - October 2026',
-            type: 'PROGRESS' as any,
-            status: ReportStatus.REVIEWED,
-            dueOn: '2026-11-05T00:00:00Z',
-            sharedWithParent: false,
-            authorName: 'Rajesh Menon',
-          },
-        ];
+  const displayReports: Partial<ClinicalReportDto>[] = reports;
 
   const visibleReports = isParent
     ? displayReports.filter((r) => r.sharedWithParent || r.status === ReportStatus.SHARED)
@@ -130,7 +106,7 @@ export function ReportsTab({
                         {report.type}
                       </td>
                       <td className="px-4 py-3.5 text-gray-600">
-                        {report.authorName || 'Therapist'}
+                        {(report as any).author?.user?.name || report.authorName || 'Therapist'}
                       </td>
                       <td className="px-4 py-3.5 text-gray-600">
                         {dueDateStr}

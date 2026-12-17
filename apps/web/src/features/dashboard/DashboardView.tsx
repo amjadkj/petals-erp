@@ -106,31 +106,31 @@ export function DashboardView() {
     }
   };
 
-  const metrics = dashboardData?.metrics || {};
+  const metrics = dashboardData?.metrics ?? dashboardData ?? {};
 
   const renderWidget = (id: string) => {
     switch (id) {
       case 'therapist-utilisation':
-        return <TherapistUtilisationWidget />;
+        return <TherapistUtilisationWidget data={metrics.therapistUtilisationList ?? []} />;
       case 'centre-pulse':
         return (
           <CentrePulseWidget
-            leadFollowupsCount={metrics.leads?.newCount ?? 6}
-            reportsDueCount={metrics.overdueReports ?? 4}
-            leaveRequestsCount={2}
+            leadFollowupsCount={metrics.leads?.newCount ?? 0}
+            reportsDueCount={metrics.overdueReports ?? 0}
+            leaveRequestsCount={metrics.pendingLeaveRequestsCount ?? 0}
           />
         );
       case 'today-sessions':
-        return <TodaySessionsWidget />;
+        return <TodaySessionsWidget sessions={metrics.todaySessionList ?? []} />;
       case 'overdue-reports':
-        return <OverdueReportsWidget />;
+        return <OverdueReportsWidget reports={metrics.overdueReportsList ?? []} />;
       case 'therapist-schedule':
-        return <TherapistScheduleWidget sessions={metrics.todaySessions} />;
+        return <TherapistScheduleWidget sessions={metrics.todaySessions ?? []} />;
       case 'parent-upcoming':
         return (
           <ParentUpcomingWidget
-            childrenList={metrics.children}
-            sessions={metrics.upcomingSessions}
+            childrenList={metrics.children ?? []}
+            sessions={metrics.upcomingSessions ?? []}
           />
         );
       default:

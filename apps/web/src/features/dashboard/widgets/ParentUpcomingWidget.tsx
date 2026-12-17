@@ -25,18 +25,9 @@ interface ParentUpcomingWidgetProps {
   sessions?: UpcomingSessionItem[];
 }
 
-const DEFAULT_CHILDREN: ChildOption[] = [
-  { id: '1', name: 'Aadhya Nair' },
-];
-
-const DEFAULT_UPCOMING: UpcomingSessionItem[] = [
-  { id: '1', childName: 'Aadhya Nair', therapistName: 'Dr. Ananya Sharma', therapy: 'Speech Therapy', startsAt: '2026-11-14T10:00:00Z', endsAt: '2026-11-14T10:45:00Z', status: 'scheduled' },
-  { id: '2', childName: 'Aadhya Nair', therapistName: 'Rajesh Menon', therapy: 'Occupational Therapy', startsAt: '2026-11-16T11:00:00Z', endsAt: '2026-11-16T11:45:00Z', status: 'scheduled' },
-];
-
 export function ParentUpcomingWidget({
-  childrenList = DEFAULT_CHILDREN,
-  sessions = DEFAULT_UPCOMING,
+  childrenList = [],
+  sessions = [],
 }: ParentUpcomingWidgetProps) {
   const [selectedChildId, setSelectedChildId] = useState(childrenList[0]?.id || '');
 

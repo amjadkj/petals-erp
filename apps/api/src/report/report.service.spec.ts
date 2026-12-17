@@ -5,7 +5,7 @@ import { ReportService } from './report.service';
 import { StorageService } from './storage.service';
 import { PrismaService } from '../common/prisma';
 import { CacheService } from '../common/redis';
-import { RoleKey, ReportStatus, ReportType } from '@petals/types';
+import { PlanStatus, RoleKey, ReportStatus, ReportType } from '@petals/types';
 
 describe('ReportService & StorageService', () => {
   let service: ReportService;
@@ -213,14 +213,33 @@ describe('ReportService & StorageService', () => {
   });
 
   describe('Overdue Detection & Global Due Reports', () => {
-    it('forbids therapists and parents from accessing global due reports', async () => {
-      await expect(
-        service.getDueReports({ page: 1, pageSize: 20 }, 'user-t1', RoleKey.THERAPIST, ['b-1']),
-      ).rejects.toThrow(ForbiddenException);
-
+    it('forbids parents from accessing global due reports and scopes therapists to assigned clients', async () => {
       await expect(
         service.getDueReports({ page: 1, pageSize: 20 }, 'user-p', RoleKey.PARENT, ['b-1']),
       ).rejects.toThrow(ForbiddenException);
+
+      prisma.unscopedClient.employee.findUnique.mockResolvedValueOnce({ id: 'emp-t1' });
+      prisma.unscopedClient.report.findMany.mockResolvedValueOnce([]);
+      prisma.unscopedClient.report.count.mockResolvedValueOnce(0);
+
+      await service.getDueReports({ page: 1, pageSize: 20 }, 'user-t1', RoleKey.THERAPIST, ['b-1']);
+
+      expect(prisma.unscopedClient.report.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            client: {
+              branchId: { in: ['b-1'] },
+              deletedAt: null,
+              plans: {
+                some: {
+                  therapistId: 'emp-t1',
+                  status: PlanStatus.ACTIVE,
+                },
+              },
+            },
+          }),
+        }),
+      );
     });
 
     it('marks reports past due date as isOverdue for Director and Manager', async () => {
